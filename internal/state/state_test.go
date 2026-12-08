@@ -243,6 +243,50 @@ func TestScanShortcutsGenericDirsSkippedOnlyAtRoot(t *testing.T) {
 }
 
 // spec: openspec/specs/harness/spec.md#Requirement: Inline shortcut inventory
+func TestScanShortcutsJavaOutsideBuildOutput(t *testing.T) {
+	// Wrong behavior: .java not scanned at all; or Gradle/Maven output, the .gradle cache and submodule checkouts
+	// scanned, so an OpenSensorHub node reports osh-core's shortcuts as its own; or look-alikes (a build directory
+	// with no Gradle script beside it, a directory .gitmodules does not list) skipped.
+	dir := t.TempDir()
+	files := map[string]string{
+		".gitmodules":      "[submodule \"include/osh-core\"]\n\tpath = include/osh-core\n",
+		"app/build.gradle": "",
+		"mvn/pom.xml":      "<project/>\n",
+	}
+	reported := []string{"sensors/drv/src/main/java/Drv.java", "plain/build/Gen.java", "include/other/O.java"}
+	skipped := []string{"app/build/generated/Gen.java", "app/.gradle/Cache.java", "mvn/target/generated/Gen.java",
+		"include/osh-core/Core.java"}
+	for _, name := range append(append([]string{}, reported...), skipped...) {
+		files[name] = "// shortcut: " + name + ", upgrade later\n"
+	}
+	for name, body := range files {
+		path := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	items, err := ScanShortcuts(dir)
+	if err != nil {
+		t.Fatalf("ScanShortcuts: %v", err)
+	}
+	got := map[string]bool{}
+	for _, it := range items {
+		got[it.File] = true
+	}
+	for _, name := range reported {
+		if !got[name] {
+			t.Errorf("%s not reported (all: %+v)", name, items)
+		}
+	}
+	if len(got) != len(reported) {
+		t.Errorf("got %d files, want only %v (all: %+v)", len(got), reported, items)
+	}
+}
+
+// spec: openspec/specs/harness/spec.md#Requirement: Inline shortcut inventory
 func TestScanShortcutsRustdocAndBracketedCommas(t *testing.T) {
 	dir := t.TempDir()
 	src := strings.Join([]string{

@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/c360studio/ateam/internal/testspec"
 )
 
 // ShortcutItem represents an inline // shortcut: <limit>, <when to upgrade> marker in source code.
@@ -65,18 +67,23 @@ var sourceExts = map[string]bool{
 	".yaml":   true,
 	".rs":     true,
 	".py":     true,
+	".java":   true,
 }
 
 // ScanShortcuts walks root and extracts all // shortcut: <limit>, <when to upgrade> comments.
 func ScanShortcuts(root string) ([]ShortcutItem, error) {
 	var items []ShortcutItem
 	cleanRoot := filepath.Clean(root)
+	submodules := testspec.Submodules(root)
 	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
 			return nil
 		}
 		if d.IsDir() {
-			if skippedDirs[d.Name()] || (rootSkippedDirs[d.Name()] && filepath.Dir(path) == cleanRoot) {
+			if skippedDirs[d.Name()] || (rootSkippedDirs[d.Name()] && filepath.Dir(path) == cleanRoot) || testspec.BuildOutput(path) {
+				return filepath.SkipDir
+			}
+			if rel, err := filepath.Rel(cleanRoot, path); err == nil && submodules[filepath.ToSlash(rel)] {
 				return filepath.SkipDir
 			}
 			return nil

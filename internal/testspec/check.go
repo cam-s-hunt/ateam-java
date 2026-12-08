@@ -46,16 +46,52 @@ type declaration struct {
 
 const aipDirective = "aip:verifies"
 
-// cargoOutput reports whether a directory named target is Cargo build output: Cargo writes
-// CACHEDIR.TAG when it creates the directory, and the default one sits beside Cargo.toml.
-// Any other target (a Go package, say) is walked, so its tests still need citations.
-func cargoOutput(dir string) bool {
-	for _, marker := range []string{filepath.Join(dir, "CACHEDIR.TAG"), filepath.Join(filepath.Dir(dir), "Cargo.toml")} {
+// BuildOutput reports whether dir is a build tool's output directory, so neither the attribution check nor the
+// shortcut scan walks generated copies of sources. Cargo writes CACHEDIR.TAG in its target and the default one sits
+// beside Cargo.toml; Maven's target sits beside pom.xml; Gradle's build sits beside a Gradle build or settings script,
+// and .gradle is always its cache. Any other target or build (a Go package, say) is walked, so its tests still need
+// citations.
+func BuildOutput(dir string) bool {
+	var markers []string
+	switch filepath.Base(dir) {
+	case ".gradle":
+		return true
+	case "target":
+		markers = []string{filepath.Join(dir, "CACHEDIR.TAG"), "Cargo.toml", "pom.xml"}
+	case "build":
+		markers = []string{"build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts"}
+	}
+	for _, marker := range markers {
+		if !filepath.IsAbs(marker) {
+			marker = filepath.Join(filepath.Dir(dir), marker)
+		}
 		if _, err := os.Lstat(marker); err == nil {
 			return true
 		}
 	}
 	return false
+}
+
+// Submodules returns the slash-separated paths that root's .gitmodules lists as `path = <dir>`. Those checkouts are
+// code the repository does not own (an OpenSensorHub node vendors osh-core this way), so their tests and shortcuts
+// are not the repository's. A missing or unreadable file means no submodules.
+func Submodules(root string) map[string]bool {
+	paths := map[string]bool{}
+	data, err := os.ReadFile(filepath.Join(root, ".gitmodules"))
+	if err != nil {
+		return paths
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		key, value, ok := strings.Cut(strings.TrimSpace(line), "=")
+		if !ok || strings.TrimSpace(key) != "path" {
+			continue
+		}
+		value = strings.Trim(strings.TrimSpace(value), `"`)
+		if value != "" {
+			paths[filepath.ToSlash(filepath.Clean(value))] = true
+		}
+	}
+	return paths
 }
 
 //go:embed vitest.mjs
@@ -81,6 +117,7 @@ func Check(ctx context.Context, root, base string) ([]Diagnostic, error) {
 	}
 	var declarations []declaration
 	var jsFiles []string
+	submodules := Submodules(root)
 	err = filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -97,10 +134,13 @@ func Check(ctx context.Context, root, base string) ([]Diagnostic, error) {
 			switch entry.Name() {
 			case ".git", ".worktrees", "node_modules", "vendor", ".svelte-kit", ".enjoy-logs":
 				return filepath.SkipDir
-			case "target":
-				if cargoOutput(path) {
+			case "target", "build", ".gradle":
+				if BuildOutput(path) {
 					return filepath.SkipDir
 				}
+			}
+			if submodules[rel] {
+				return filepath.SkipDir
 			}
 			switch rel {
 			case "ui/build", "internal/web/dist", "coverage", "bin", ".ateam":
