@@ -14,7 +14,7 @@
 - [x] 2.6 D4 (`internal/bootstrap/profiles.go:62,132`) doctor reports leftover profile skills. Accept: harness scenario *Profile dropped, skills left*; mutation: `detection`. Done: `checkProfileSkills` in `CheckParity`; subtest *doctor reports skills left after the profile is dropped* (9 violations, files unchanged); mutants: `detection`.
 - [x] 2.7 D5 (`internal/hook/hook.go:318,463`) Claude pre-compact prints the empty output. Accept: harness scenario *Claude pre-compact*; the existing test that expected `hookSpecificOutput` is updated; mutation: `detection`. Done: `TestClaudePreCompactSavesAndPrintsNothing`; two upstream tests that asserted the old Claude output now check state and Gemini; mutant: `detection`; the built binary prints 0 bytes for Claude and saves `.ateam/state.json`. `docs/hook-flow.md` updated.
 - [x] 2.8 Finding 7 (`internal/bootstrap/templates.go:180,290,335`, `docs/adoption.md`): the generated Java link is a full URL to this fork's adoption guide, and the supported-language summary names Java. Accept: init output contains no bare `#java-repositories`; `ateam doctor --check` parity. Done: `TestGeneratedJavaGuidance`; mutant restoring the old template: `detection`.
-- [ ] 2.9 `task verify`, `ateam doctor --check`.
+- [x] 2.9 `task verify`, `ateam doctor --check`. Done at f507c1e: `task verify` exit 0 on a clean tree; doctor 0 violations.
 
 ## 3. Close
 
