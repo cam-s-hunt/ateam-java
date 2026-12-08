@@ -7,10 +7,10 @@
 
 ## 2. Implementation
 
-- [ ] 2.1 D1: `git revert --no-commit 602595a`, keeping `openspec/changes/archive/2026-12-08-remove-t3code-575/` and leaving `openspec/specs/` to the archive step. Accept: `go test ./cmd/ateam ./internal/bootstrap ./internal/state`.
-- [ ] 2.2 `docs/hosts.md`: keep upstream's support table and the Enjoy agy note, restore the T3 mentions, and add a T3 Code row. Accept: no conflict markers; the Definition of Done diff check.
-- [ ] 2.3 Detection mutation (`cmd/ateam/reviewlaunch.go:66`): `task mutate:check` with the `T3CODE_THREAD_ID` case removed. Accept: `detection`.
-- [ ] 2.4 Spec deltas (`specs/harness/spec.md`, `specs/model-review/spec.md`) taken from the reverted main specs. Accept: `task spec:check`.
+- [x] 2.1 D1: `git revert --no-commit 602595a`, keeping `openspec/changes/archive/2026-12-08-remove-t3code-575/` and leaving `openspec/specs/` to the archive step. Accept: `go test ./cmd/ateam ./internal/bootstrap ./internal/state`.
+- [x] 2.2 `docs/hosts.md`: keep upstream's support table and the Enjoy agy note, restore the T3 mentions, and add a T3 Code row. Accept: no conflict markers; the Definition of Done diff check.
+- [x] 2.3 Detection mutation (`cmd/ateam/reviewlaunch.go:66`): `task mutate:check` with the `T3CODE_THREAD_ID` case removed. Accept: `detection`. Done: `TestDetectHost/t3code` and `t3code-over-herdr-cli` failed on the mutant, after-run passed.
+- [x] 2.4 Spec deltas (`specs/harness/spec.md`, `specs/model-review/spec.md`) taken from the reverted main specs; the T3 card tests cite `harness / T3 Code in-thread confidence card`, which resolves in this change now and in the main spec after archive. Accept: `task spec:check`, `task test:spec`.
 - [ ] 2.5 `task verify` and `ateam doctor --check`.
 
 ## 3. Close
