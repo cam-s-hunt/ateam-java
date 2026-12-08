@@ -204,7 +204,7 @@ func reviewRequest(ctx context.Context, root string, args []string, getenv func(
 		return 2
 	}
 	if *reviewerSession != "" && !sessionID.MatchString(*reviewerSession) {
-		fmt.Fprintln(os.Stderr, "ateam review: --reviewer-session must be 1 to 128 of A-Z a-z 0-9 . _ : -")
+		fmt.Fprintln(os.Stderr, "ateam review: --reviewer-session must be "+sessionGrammar)
 		return 2
 	}
 	if why := roundsStop(cachedCard(root, requestForge(ctx, root), pr)); why != "" {
@@ -249,6 +249,13 @@ func reviewRequest(ctx context.Context, root string, args []string, getenv func(
 	if *returnTo != "" {
 		spec.ReturnTo = *returnTo
 	}
+	// return_to enters launch commands, tool text and the notify instructions a reviewer follows, whether it came
+	// from --return-to or the host's environment (T3CODE_THREAD_ID), so it takes the session grammar on every
+	// request, not only a re-review (#11).
+	if spec.ReturnTo != "" && !sessionID.MatchString(spec.ReturnTo) {
+		fmt.Fprintln(os.Stderr, "ateam review: return target (--return-to or the host's session id) must be "+sessionGrammar)
+		return 2
+	}
 	if spec.Eligible == nil {
 		spec.Eligible = []review.Candidate{}
 	}
@@ -258,11 +265,6 @@ func reviewRequest(ctx context.Context, root string, args []string, getenv func(
 		return 2
 	}
 	if *reviewerSession != "" {
-		// return_to enters the reviewer's prompt as command text, so it takes the session grammar.
-		if spec.ReturnTo != "" && !sessionID.MatchString(spec.ReturnTo) {
-			fmt.Fprintln(os.Stderr, "ateam review: --return-to must be 1 to 128 of A-Z a-z 0-9 . _ : - with --reviewer-session")
-			return 2
-		}
 		spec.Rereview = "fresh"
 		if !*fresh {
 			spec.Rereview = rereview(ctx, root, &spec, policy, manifest, *reviewerSession, notify, *dryRun, run)
@@ -558,8 +560,12 @@ func notifyCommand(host, ateam string) string {
 	return "ATEAM_HOST=" + host + " " + ateam + " review notify"
 }
 
-// sessionID bounds a session id that enters another session's prompt.
-var sessionID = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
+// sessionID bounds a session id that enters another session's prompt or a command's arguments. A leading '-'
+// would read as an option there (#11).
+var sessionID = regexp.MustCompile(`^[A-Za-z0-9._:][A-Za-z0-9._:-]{0,127}$`)
+
+// sessionGrammar describes sessionID in error messages.
+const sessionGrammar = "1 to 128 of A-Z a-z 0-9 . _ : -, not starting with -"
 
 // reviewNotify tells the implementing session that the review record landed,
 // through the host manifest's notify command, or prints the host tool to call.
@@ -587,14 +593,14 @@ func reviewNotify(ctx context.Context, root string, args []string, getenv func(s
 	target := *returnTo
 	// The target enters the message as the --return-to of the commands it names.
 	if target != "" && !sessionID.MatchString(target) {
-		fmt.Fprintln(os.Stderr, "ateam review: --return-to must be 1 to 128 of A-Z a-z 0-9 . _ : -")
+		fmt.Fprintln(os.Stderr, "ateam review: --return-to must be "+sessionGrammar)
 		return 2
 	}
 	if *from != "" {
 		session = *from
 	}
 	if session != "" && !sessionID.MatchString(session) {
-		fmt.Fprintln(os.Stderr, "ateam review: --from must be 1 to 128 of A-Z a-z 0-9 . _ : -")
+		fmt.Fprintln(os.Stderr, "ateam review: --from must be "+sessionGrammar)
 		return 2
 	}
 	if target != "" && target == session {

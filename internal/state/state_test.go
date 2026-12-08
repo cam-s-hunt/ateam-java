@@ -252,8 +252,13 @@ func TestScanShortcutsJavaOutsideBuildOutput(t *testing.T) {
 		".gitmodules":      "\uFEFF[submodule \"include/osh-core\"]\n\tpath = include/osh-core\n[submodule \"v\"]\n\tPath = vendor-src ; upstream\n[submodule \"s\"]\n\tpath = stale-src\n\tpath\n",
 		"app/build.gradle": "",
 		"mvn/pom.xml":      "<project/>\n",
+		// Submodule checkouts hold the .git entry git writes; a listed folder without one is the repository's own (#11).
+		"include/osh-core/.git": "gitdir: ../../.git/modules/osh-core\n",
+		"vendor-src/.git":       "gitdir: ../.git/modules/v\n",
+		"stale-src/.git":        "gitdir: ../.git/modules/s\n",
 	}
-	reported := []string{"sensors/drv/src/main/java/Drv.java", "plain/build/Gen.java", "include/other/O.java", "stale-src/S.java"}
+	files[".gitmodules"] += "[submodule \"l\"]\n\tpath = listed-only\n"
+	reported := []string{"sensors/drv/src/main/java/Drv.java", "plain/build/Gen.java", "include/other/O.java", "stale-src/S.java", "listed-only/L.java"}
 	skipped := []string{"app/build/generated/Gen.java", "app/.gradle/Cache.java", "mvn/target/generated/Gen.java",
 		"include/osh-core/Core.java", "vendor-src/V.java"}
 	for _, name := range append(append([]string{}, reported...), skipped...) {

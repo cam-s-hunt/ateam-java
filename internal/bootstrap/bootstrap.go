@@ -252,6 +252,7 @@ func CheckParity(root string) []string {
 	out = append(out, checkReviewSetup(root)...)
 	out = append(out, checkTeamSettings(root)...)
 	out = append(out, checkT3Profile(root)...)
+	out = append(out, checkProfileSkills(root)...)
 	return out
 }
 

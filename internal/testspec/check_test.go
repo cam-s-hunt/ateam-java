@@ -212,8 +212,11 @@ func TestSubmodulesAndBuildOutputSkipped(t *testing.T) {
 	writeTree(t, root, map[string]string{
 		".gitmodules": "\uFEFF[submodule \"include/osh-core\"]\n\tpath = include/osh-core\n\turl = https://example.invalid/osh-core.git\n[submodule \"q\"]\n\tpath = \"quoted/lib\"\n" +
 			"[Submodule \"vendor\"]\n\tPath = vendor-src # upstream\n[submodule \"stale\"]\n\tpath = stale-src\n\tpath\n",
+		"include/osh-core/.git":         "gitdir: ../../.git/modules/osh-core\n",
 		"include/osh-core/core_test.go": uncited,
+		"vendor-src/.git":               "gitdir: ../.git/modules/vendor\n",
 		"vendor-src/v_test.go":          uncited,
+		"quoted/lib/.git":               "gitdir: ../../.git/modules/q\n",
 		"stale-src/s_test.go":           uncited,
 		"include/other/other_test.go":   uncited,
 		"quoted/lib/lib_test.go":        uncited,
@@ -233,6 +236,38 @@ func TestSubmodulesAndBuildOutputSkipped(t *testing.T) {
 	want := "include/other/other_test.go:2: TestT: missing spec citation\n" +
 		"plain/build/build_test.go:2: TestT: missing spec citation\n" +
 		"stale-src/s_test.go:2: TestT: missing spec citation\n"
+	if got := Format(ds); got != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// A .gitmodules entry is text any commit can edit, so it hides a folder only when that folder is a submodule
+// checkout (holds the .git entry git writes there and cannot commit). Wrong behavior: a listed ordinary folder, the
+// root, or a path outside the repository hides repository-owned tests.
+// spec: test-attribution / Submodule exclusion needs a checkout
+func TestSubmoduleExclusionNeedsCheckout(t *testing.T) {
+	root := fixture(t, "package p\n", "### Requirement: Works\n")
+	uncited := "package p\nfunc TestT(t *testing.T) {}\n"
+	writeTree(t, root, map[string]string{
+		".gitmodules": "[submodule \"fake\"]\n\tpath = lib\n[submodule \"real\"]\n\tpath = dep\n[submodule \"dir\"]\n\tpath = dep2\n" +
+			"[submodule \"root\"]\n\tpath = .\n[submodule \"up\"]\n\tpath = ../other\n[submodule \"abs\"]\n\tpath = /tmp\n" +
+			"[submodule \"dots\"]\n\tpath = dep/../lib2\n",
+		".git/HEAD":      "ref: refs/heads/main\n", // the root holds .git too: "path = ." must still hide nothing
+		"lib/l_test.go":  uncited,
+		"lib2/l_test.go": uncited,
+		"dep/.git":       "gitdir: ../.git/modules/dep\n",
+		"dep/d_test.go":  uncited,
+		"dep2/.git/HEAD": "ref: refs/heads/main\n",
+		"dep2/d_test.go": uncited,
+		"top_test.go":    uncited,
+	})
+	ds, err := Check(context.Background(), root, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "lib/l_test.go:2: TestT: missing spec citation\n" +
+		"lib2/l_test.go:2: TestT: missing spec citation\n" +
+		"top_test.go:2: TestT: missing spec citation\n"
 	if got := Format(ds); got != want {
 		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
 	}

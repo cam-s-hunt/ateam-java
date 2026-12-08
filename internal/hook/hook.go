@@ -459,6 +459,12 @@ func buildOutputForAgent(agent, eventName, contextText string) Output {
 			},
 		}
 	}
+	if eventName == "PreCompact" && strings.EqualFold(strings.TrimSpace(agent), "claude") {
+		// Claude Code rejects hookSpecificOutput for PreCompact, discards its systemMessage, and would read plain
+		// stdout as compaction instructions; the checkpoint is already saved, and the session-start hook after
+		// compaction re-injects it (#11).
+		return emptyOutputForAgent(agent)
+	}
 	isCodex := strings.EqualFold(strings.TrimSpace(agent), "codex")
 	if isCodex && eventName == "PreCompact" {
 		// Codex 0.171.0's pre-compact.command.output schema sets
