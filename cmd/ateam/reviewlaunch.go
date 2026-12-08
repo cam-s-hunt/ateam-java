@@ -53,16 +53,18 @@ func execLaunch(ctx context.Context, argv []string) error {
 var hostName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
 
 // detectHost names the host ateam runs in: ATEAM_HOST first, so a wrong guess
-// is one variable away, then the herdr CLI, herdr app (hc) and Enjoy markers,
-// else cli. The herdr CLI comes before the app: herdr 0.9.5 keeps the
+// is one variable away, then the T3 Code, herdr CLI, herdr app (hc) and Enjoy
+// markers, else cli. The herdr CLI comes before the app: herdr 0.9.5 keeps the
 // outer HC_* in its panes, so a pane inside an hc terminal carries both, and the
-// pane is where the agent sits (#558). return_to is the herdr pane or the hc
-// terminal; Enjoy puts no conversation id in the
+// pane is where the agent sits (#558). return_to is the T3 Code thread, the
+// herdr pane or the hc terminal; Enjoy puts no conversation id in the
 // environment, so its agent passes --return-to.
 func detectHost(getenv func(string) string) (host, returnTo string) {
 	switch {
 	case getenv("ATEAM_HOST") != "":
 		host = getenv("ATEAM_HOST")
+	case getenv("T3CODE_THREAD_ID") != "":
+		host = "t3code"
 	case getenv("HERDR_ENV") == "1" && getenv("HERDR_PANE_ID") != "":
 		host = "herdr-cli"
 	case getenv("HC_TERMINAL_ID") != "":
@@ -73,6 +75,8 @@ func detectHost(getenv func(string) string) (host, returnTo string) {
 		host = "cli"
 	}
 	switch host {
+	case "t3code":
+		returnTo = getenv("T3CODE_THREAD_ID")
 	case "herdr-cli":
 		returnTo = getenv("HERDR_PANE_ID")
 	case "herdr":

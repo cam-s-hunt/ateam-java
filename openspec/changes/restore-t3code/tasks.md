@@ -1,0 +1,18 @@
+# Tasks: restore-t3code
+
+## 1. Approval
+
+- [ ] 1.1 Owner approves `proposal.md`, `design.md` and the spec deltas at the digest `task spec:queue` prints.
+  Hold: OPEN-Q proposal awaits owner approval
+
+## 2. Implementation
+
+- [ ] 2.1 D1: `git revert --no-commit 602595a`, keeping `openspec/changes/archive/2026-12-08-remove-t3code-575/` and leaving `openspec/specs/` to the archive step. Accept: `go test ./cmd/ateam ./internal/bootstrap ./internal/state`.
+- [ ] 2.2 `docs/hosts.md`: keep upstream's support table and the Enjoy agy note, restore the T3 mentions, and add a T3 Code row. Accept: no conflict markers; the Definition of Done diff check.
+- [ ] 2.3 Detection mutation (`cmd/ateam/reviewlaunch.go:66`): `task mutate:check` with the `T3CODE_THREAD_ID` case removed. Accept: `detection`.
+- [ ] 2.4 Spec deltas (`specs/harness/spec.md`, `specs/model-review/spec.md`) taken from the reverted main specs. Accept: `task spec:check`.
+- [ ] 2.5 `task verify` and `ateam doctor --check`.
+
+## 3. Close
+
+- [ ] 3.1 After the approving review record: archive this change in a document-only commit, ask for the owner's `gate-change-approved` at the live head, and arm auto-merge.

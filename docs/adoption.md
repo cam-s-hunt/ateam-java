@@ -75,7 +75,7 @@ Docker-only: replace the `cargo` lines with `docker build --target test .` (a st
 
 ## What the host governs
 
-ATeam does not govern what data leaves the machine, who can see the result, which tools a session may run, or what a session may spend. The host runtime (Claude Code, Codex CLI, Gemini CLI, Antigravity, or a wrapper such as Enjoy or herdr) owns these, and ateam cannot see the host's settings. Decide each one before work starts:
+ATeam does not govern what data leaves the machine, who can see the result, which tools a session may run, or what a session may spend. The host runtime (Claude Code, Codex CLI, Gemini CLI, Antigravity, or a wrapper such as Enjoy, herdr or T3 Code) owns these, and ateam cannot see the host's settings. Decide each one before work starts:
 
 | Concern | What ateam does | Where to set it |
 | --- | --- | --- |
@@ -270,7 +270,7 @@ To tell whether the command exists, run `ateam version --json`, which prints `ve
 
 ## Hosts
 
-The herdr app and CLI, Enjoy and the review launch manifests in `.agents/hosts/` are covered in [the host guide](hosts.md).
+The herdr app and CLI, T3 Code and the review launch manifests in `.agents/hosts/` are covered in [the host guide](hosts.md).
 
 ## Unattended agy runs started by a coordinator (opt-in)
 
