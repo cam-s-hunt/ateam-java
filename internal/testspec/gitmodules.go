@@ -6,11 +6,15 @@ import "strings"
 // as git decodes it: section and key names ignore case, the subsection keeps it; values honour double quotes, the
 // \\ \" \n \t \b escapes and backslash-newline continuation; # and ; outside quotes start a comment; whitespace
 // outside quotes is kept between value characters and trimmed at both ends. A line git would reject ends the
-// parse, keeping what was read before it: a submodule missed that way is scanned, never hidden.
+// parse, keeping what was read before it: a submodule missed that way is scanned, never hidden. A leading UTF-8 byte
+// order mark is skipped, and a bare `path` key leaves an empty value, which Submodules ignores.
 func gitmodulePaths(src string) map[string]string {
 	paths := map[string]string{}
 	inSubmodule, name := false, ""
 	i := 0
+	if strings.HasPrefix(src, "\uFEFF") { // git skips a UTF-8 byte order mark at the start of the file
+		i = len("\uFEFF")
+	}
 	for i < len(src) {
 		i = skipSpace(src, i)
 		if i >= len(src) {
@@ -26,11 +30,12 @@ func gitmodulePaths(src string) map[string]string {
 			}
 			continue
 		case c == '[':
-			section, sub, hasSub, next, ok := parseGitSection(src, i+1)
+			full, next, ok := parseGitSection(src, i+1)
 			if !ok {
 				return paths
 			}
-			inSubmodule, name, i = strings.EqualFold(section, "submodule") && hasSub, sub, next
+			name, inSubmodule = strings.CutPrefix(full, "submodule.")
+			i = next
 			continue
 		}
 		start := i
@@ -43,7 +48,10 @@ func gitmodulePaths(src string) map[string]string {
 		}
 		i = skipSpace(src, i)
 		if i >= len(src) || src[i] == '\n' || src[i] == '#' || src[i] == ';' {
-			continue // a bare key is boolean true, never a path
+			if inSubmodule && strings.EqualFold(key, "path") {
+				paths[name] = "" // a bare key has no value, so it names no path but still overrides an earlier one
+			}
+			continue
 		}
 		if src[i] != '=' {
 			return paths
@@ -60,26 +68,24 @@ func gitmodulePaths(src string) map[string]string {
 	return paths
 }
 
-// parseGitSection reads a header after its "[": `section`, `section "sub"` or the older `section.sub`, whose
-// subsection git lowercases. It returns the index after "]".
-func parseGitSection(src string, i int) (section, sub string, hasSub bool, next int, ok bool) {
+// parseGitSection reads a header after its "[" and returns the dotted name git gives it: the section text, which may
+// hold dots (the older `[submodule.name]` form), lowercased, then "." and an optional quoted subsection kept as
+// written. It returns the index after "]".
+func parseGitSection(src string, i int) (string, int, bool) {
 	start := i
 	for i < len(src) && (isAlnum(src[i]) || src[i] == '-' || src[i] == '.') {
 		i++
 	}
-	section = src[start:i]
-	if dot := strings.IndexByte(section, '.'); dot >= 0 {
-		section, sub, hasSub = section[:dot], strings.ToLower(section[dot+1:]), true
-	}
-	if i < len(src) && (src[i] == ' ' || src[i] == '\t' || src[i] == '\r') && !hasSub {
+	full := strings.ToLower(src[start:i])
+	if i < len(src) && (src[i] == ' ' || src[i] == '\t' || src[i] == '\r') {
 		i = skipSpace(src, i)
 		if i >= len(src) || src[i] != '"' {
-			return "", "", false, 0, false
+			return "", 0, false
 		}
 		var b strings.Builder
 		for i++; ; i++ {
 			if i >= len(src) || src[i] == '\n' {
-				return "", "", false, 0, false
+				return "", 0, false
 			}
 			if src[i] == '"' {
 				i++
@@ -88,17 +94,17 @@ func parseGitSection(src string, i int) (section, sub string, hasSub bool, next 
 			if src[i] == '\\' {
 				i++
 				if i >= len(src) || src[i] == '\n' {
-					return "", "", false, 0, false
+					return "", 0, false
 				}
 			}
 			b.WriteByte(src[i])
 		}
-		sub, hasSub = b.String(), true
+		full += "." + b.String()
 	}
 	if i >= len(src) || src[i] != ']' {
-		return "", "", false, 0, false
+		return "", 0, false
 	}
-	return section, sub, hasSub, i + 1, true
+	return full, i + 1, true
 }
 
 // parseGitValue reads a value after its "=" up to the end of its logical line and returns the index after it.

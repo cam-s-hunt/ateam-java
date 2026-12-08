@@ -249,11 +249,11 @@ func TestScanShortcutsJavaOutsideBuildOutput(t *testing.T) {
 	// with no Gradle script beside it, a directory .gitmodules does not list) skipped.
 	dir := t.TempDir()
 	files := map[string]string{
-		".gitmodules":      "[submodule \"include/osh-core\"]\n\tpath = include/osh-core\n[submodule \"v\"]\n\tPath = vendor-src ; upstream\n",
+		".gitmodules":      "\uFEFF[submodule \"include/osh-core\"]\n\tpath = include/osh-core\n[submodule \"v\"]\n\tPath = vendor-src ; upstream\n[submodule \"s\"]\n\tpath = stale-src\n\tpath\n",
 		"app/build.gradle": "",
 		"mvn/pom.xml":      "<project/>\n",
 	}
-	reported := []string{"sensors/drv/src/main/java/Drv.java", "plain/build/Gen.java", "include/other/O.java"}
+	reported := []string{"sensors/drv/src/main/java/Drv.java", "plain/build/Gen.java", "include/other/O.java", "stale-src/S.java"}
 	skipped := []string{"app/build/generated/Gen.java", "app/.gradle/Cache.java", "mvn/target/generated/Gen.java",
 		"include/osh-core/Core.java", "vendor-src/V.java"}
 	for _, name := range append(append([]string{}, reported...), skipped...) {

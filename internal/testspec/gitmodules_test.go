@@ -34,6 +34,9 @@ var gitmoduleCases = []struct {
 	{"escaped quote in name", "[submodule \"a\\\"b\"]\n\tpath = ab\n", map[string]string{"a\"b": "ab"}},
 	{"other sections ignored", "[core]\n\tpath = no\n[submodule]\n\tpath = no2\n[remote \"x\"]\n\tpath = no3\n", map[string]string{}},
 	{"comment lines and bare keys", "# top\n; also\n[submodule \"b\"]\n\tactive\n\tpath = b-src\n", map[string]string{"b": "b-src"}},
+	{"dotted section with subsection", "[Submodule.A \"B\"]\npath = ab-src\n[.x \"\"]\npath = no\n", map[string]string{"a.B": "ab-src"}},
+	{"byte order mark", "\uFEFF[submodule \"v\"]\npath = vendor-src\n", map[string]string{"v": "vendor-src"}},
+	{"bare key overrides", "[submodule \"v\"]\npath = vendor-src\npath\n", map[string]string{"v": ""}},
 	{"no final newline", "[submodule \"n\"]\n\tpath = n-src", map[string]string{"n": "n-src"}},
 }
 
@@ -111,8 +114,11 @@ func gitConfigPaths(t *testing.T, src string) (map[string]string, bool) {
 		return nil, false
 	}
 	for _, entry := range bytes.Split(out, []byte{0}) {
-		key, value, ok := strings.Cut(string(entry), "\n")
-		if !ok || !strings.HasSuffix(key, ".path") || len(key) < len("submodule..path") {
+		if len(entry) == 0 {
+			continue
+		}
+		key, value, _ := strings.Cut(string(entry), "\n") // a bare key is printed with no newline and no value
+		if !strings.HasSuffix(key, ".path") || len(key) < len("submodule..path") {
 			continue // submodule.path, with no subsection, names no submodule
 		}
 		paths[key[len("submodule."):len(key)-len(".path")]] = value
