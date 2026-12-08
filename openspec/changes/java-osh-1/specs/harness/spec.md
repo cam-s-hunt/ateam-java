@@ -2,17 +2,17 @@
 
 ### Requirement: OpenSensorHub driver profile
 
-A repository whose committed team settings name the `osh` profile SHALL receive an `osh-driver` agent skill and its client adapters from `ateam init`, checked by `ateam doctor` like every canonical skill. A repository naming no profile SHALL receive unchanged initialization output, and an unknown profile name SHALL fail `ateam doctor --check`.
+A repository whose committed team settings name the `osh` profile SHALL receive the `osh-driver`, `osh-node` and `osh-consys` agent skills and their client adapters from `ateam init`, checked by `ateam doctor` like every canonical skill. A repository naming no profile SHALL receive unchanged initialization output, and an unknown profile name SHALL fail `ateam doctor --check`.
 
 #### Scenario: Profile named
 
 - **WHEN** `.agents/ateam.json` holds `"profiles": ["osh"]` and `ateam init` runs
-- **THEN** `.agents/skills/osh-driver/SKILL.md`, `.claude/skills/osh-driver/SKILL.md` and `.gemini/commands/osh-driver.toml` are written and `ateam doctor --check` passes skill parity
+- **THEN** for each of `osh-driver`, `osh-node` and `osh-consys`, `.agents/skills/<name>/SKILL.md`, `.claude/skills/<name>/SKILL.md` and `.gemini/commands/<name>.toml` are written and `ateam doctor --check` passes skill parity
 
 #### Scenario: No profile
 
 - **WHEN** `.agents/ateam.json` names no profile
-- **THEN** `ateam init` writes no `osh-driver` files and its output matches initialization without the setting
+- **THEN** `ateam init` writes none of the three OSH skills and its output matches initialization without the setting
 
 #### Scenario: Unknown profile
 
@@ -21,7 +21,7 @@ A repository whose committed team settings name the `osh` profile SHALL receive 
 
 #### Scenario: Skill directions
 
-- **WHEN** an agent reads the `osh-driver` skill
+- **WHEN** an agent reads the `osh-node` and `osh-driver` skills
 - **THEN** it is directed to the official OpenSensorHub node template with `osh-core` pinned to tag `v2.0.5`, to initialize submodules in every new worktree, and to build and test the driver with the project's Gradle wrapper on Java 17
 
 ## MODIFIED Requirements

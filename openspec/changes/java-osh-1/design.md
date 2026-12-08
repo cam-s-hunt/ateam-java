@@ -62,32 +62,25 @@ As in `proposal.md`; OSH Viewer / `osh-js` work stays a JavaScript repository.
 
 ### D4. How a repository opts in to the OSH profile
 - **(a) `"profiles": ["osh"]` in `.agents/ateam.json` (recommended).** `templateFiles` already reads settings
-  (`reviewrecord.go:76`), so init writes `.agents/skills/osh-driver/SKILL.md`, `.claude/skills/osh-driver/SKILL.md`
-  and `.gemini/commands/osh-driver.toml`, and doctor's skill-parity check expects them. Unknown profile names fail
-  `ateam doctor --check`. Cost: one field, a template branch, parity tests.
+  (`reviewrecord.go:76`), so init writes three canonical skills, `osh-driver`, `osh-node` and `osh-consys`, each
+  with its `references/*.md`, and their `.claude/skills/` and `.gemini/commands/` adapters; doctor's skill-parity
+  check expects them. Unknown profile names fail `ateam doctor --check`. Cost: one field, a template branch, tests.
 - **(b) `ateam init --profile osh`.** Not committed: the next `ateam init --force` without the flag stops updating
   the skill, and doctor cannot know it was wanted.
 - **(c) `ateam scaffold osh-driver` writing Java from embedded templates.** Deterministic, but ateam then owns Java
   source that must follow OSH API changes; the upstream template already does that job.
-- **Skill content (a), every step checked against public `osh-node-dev-template@master` and `osh-core@v2.0.5`:**
-  1. Clone the template; `git -C include/osh-core checkout v2.0.5` and commit the pin; run
-     `git submodule update --init` in every new worktree (submodule checkouts are per worktree).
-  2. Move the wrapper to osh-core's Gradle: the template ships 7.3.3, `v2.0.5` uses 8.10.2
-     (`./gradlew wrapper --gradle-version 8.10.2`).
-  3. Copy `sensors/sensorhub-driver-template` to `sensors/sensorhub-driver-<name>`; rename package, Activator,
-     Descriptor, `META-INF/services` entry and the `osgi {}` `Bundle-Activator`. `settings.gradle` already includes
-     every `sensors/**/build.gradle`, so no edit there; replace the template's `implementation project(...)` line in
-     the root `build.gradle`; add a `dist/config/config.json` module entry whose `objClass` is the driver's Config
-     class, with a stable `id`. OSGi packaging stays as the template has it.
-  4. Simulated output from a seeded generator on a configurable period. Practices, restated in our words and each
-     verified against `v2.0.5` source before the skill cites it: create outputs and controls in `doInit`, never publish
-     there; `doStop` is null-safe and does not throw; sampling time is the first record field; every field has a
-     `definition`; the Descriptor overrides all its methods.
-  5. JUnit 4 tests, no hardware, each with a `// spec:` citation: init/start/stop/restart, the record schema, and a
-     published record awaited on a latch.
-  6. Verify with `./gradlew build` on JDK 17, recording its exit code directly (never through `| tail`).
-  7. Optional: Context7 `/opensensorhub/osh-core`, `/websites/opensensorhub` (`context-tooling-3`); `v2.0.5` wins.
-  `osh-addons` stays as the template has it; a `sensorhub-core`-only driver does not need it.
+- **Skill content (a).** Written in this repository's own words and its own code examples; every API claim and step
+  is checked against public `osh-core@v2.0.5` and `osh-node-dev-template@master` before it lands (OQ1). Tasks 3.2a–c
+  list the topics each skill must cover, so review can check none was dropped.
+  - `osh-driver`: deployment mode, minimal complete driver, lifecycle, outputs, controls, module wiring, OSGi and
+    dependencies, connectivity and recovery, identity and metadata, logging and errors, tests without hardware,
+    the driver's own OpenSpec capability layout, and a conformance checklist mapped onto ateam's review bar.
+  - `osh-node`: pin `osh-core` `v2.0.5` and the Gradle 8.10.2 wrapper (the template ships 7.3.3); per-worktree
+    `git submodule update --init`; the three wiring points (`sensors/**` auto-include, root `build.gradle`,
+    `dist/config/config.json`); running the node; a smoke test against it; build exit codes recorded directly.
+  - `osh-consys`: enabling the Connected Systems API, its resource tree, paging and latest-value traps, writes and
+    commands, encodings chosen with `f=`, used to prove a driver's outputs end to end.
+  - Optional Context7 libraries `/opensensorhub/osh-core`, `/websites/opensensorhub` (`context-tooling-3`).
 
 ### D5. Java mutation evidence
 - **(a) PIT via the Gradle plugin `info.solidsoft.pitest` or `pitest-maven` (recommended).** PIT mutates bytecode in
@@ -112,8 +105,9 @@ None. Adopters with submodules see a one-time drop in debt counts; no `profiles`
 
 ## Open Questions
 
-- **OQ1, ruled 2026-12-07:** use both private reference repositories once this repository is private; until then
-  task 3.2 commits nothing taken from them. Their osh-core citations predate `v2.0.5` and are re-checked.
-- **Owner ruling: OQ2.** Extra conventions from those references: per-test `Requirement:`/`Scenario:` comments
-  beside `// spec:`, a fixed sensor UID pattern, `autoStart` off by default, and a node-level smoke test against a
-  running node in D6. Recommended: none now; later changes can add each when a real driver needs it.
+- **OQ1, ruled 2026-12-07:** this repository stays public. The owner's two private OSH reference repositories are
+  mined for every practice and gotcha, restated in our own words and re-checked against `v2.0.5` (their citations
+  predate it); they are never named, quoted or linked. Org-only material (their artifact repositories, fleet tools,
+  branch names, planning workflow, reviewer personas) is left out.
+- **OQ2, resolved by the OQ1 ruling:** sensor UID pattern, `autoStart` default, and a smoke test against a running
+  node are covered in the skills; per-test requirement comments are not, since `// spec:` is ateam's mechanism.
