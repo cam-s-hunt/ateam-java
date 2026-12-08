@@ -42,4 +42,4 @@
 
 - [x] 4.1 `task verify` and `ateam doctor --check` green; evidence recorded here.
   - Evidence (2026-12-07, clean tree at `a7ade5f`): `task verify` exit 0 (fmt, spec check, test-spec, lint with 0 warnings, Go unit and parity tests with `-race`, UI check and Vitest 58 + 5 passed, clean-tree drift check); `ateam doctor --check` exit 0. Lint first failed on two functions at 81 statements; `a7ade5f` brings both back to 80 without changing behaviour.
-- [ ] 4.2 After the approving review record: apply the spec deltas, archive this change in a document-only commit, and arm auto-merge.
+- [x] 4.2 After the approving review record (codex gpt-6-astra high, APPROVE at c10678b, round 3): apply the spec deltas, archive this change in a document-only commit, and arm auto-merge.

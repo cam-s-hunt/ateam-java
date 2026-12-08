@@ -408,6 +408,11 @@ Shortcut scanning SHALL report the source path, line, limit, and revisit trigger
 - **WHEN** `.rs` or `.py` files carry shortcut comments, including copies under `target`, `.venv`, or `__pycache__` directories at any depth
 - **THEN** the inventory reports the source files and omits every file under those directories
 
+#### Scenario: Java sources outside build output
+
+- **WHEN** `.java` files carry `//` shortcut comments, including copies under a `.gradle` directory, a `build` directory beside a Gradle build or settings script, a `target` directory beside `pom.xml`, and a path listed in the root `.gitmodules`
+- **THEN** the inventory reports the source files and omits every file under those directories
+
 #### Scenario: Rust doc comments and bracketed commas
 
 - **WHEN** a shortcut follows `///`, `//!`, or `/// //`, or its limit contains a comma inside parentheses or brackets
@@ -606,6 +611,11 @@ The README and adoption documentation SHALL identify ATeam as an opinionated har
 - **WHEN** a reader adopts ATeam in a Cargo repository
 - **THEN** the adoption guide names what works unchanged, the Rust debt-scan and test-attribution support, `cargo-mutants` as the mutation recipe with its outcome mapping, the excluded-crate worktree fix, and a `task verify` example, and generated instructions label Go-only tools as examples
 
+#### Scenario: Adopting in a Java repository
+
+- **WHEN** a reader adopts ATeam in a Gradle or Maven repository
+- **THEN** the adoption guide names what works unchanged, the Java debt-scan and test-attribution support with its undetected forms, PIT as the mutation recipe with its outcome mapping, the per-worktree submodule step, and Gradle and Maven `task verify` examples, and generated instructions label Go-only tools as examples
+
 #### Scenario: Interpreting discipline claims
 
 - **WHEN** a reader evaluates Ponytail modes
@@ -618,7 +628,7 @@ The README and adoption documentation SHALL identify ATeam as an opinionated har
 
 ### Requirement: Deterministic test-to-spec attribution
 
-ATeam SHALL enforce attached machine-readable requirement citations for supported Go, Vitest, and Rust tests through an offline deterministic gate in `task verify`. Missing, malformed, unsafe, or unresolved citations and parse failures SHALL fail verification. Attribution SHALL NOT be presented as semantic coverage proof. Detailed discovery, syntax, and resolution rules are specified by the test-attribution capability.
+ATeam SHALL enforce attached machine-readable requirement citations for supported Go, Vitest, Rust, and Java tests through an offline deterministic gate in `task verify`. Missing, malformed, unsafe, or unresolved citations and parse failures SHALL fail verification. Attribution SHALL NOT be presented as semantic coverage proof. Detailed discovery, syntax, and resolution rules are specified by the test-attribution capability.
 
 #### Scenario: Valid multiple requirement citations
 
@@ -2375,3 +2385,27 @@ A judge SHALL approve the proposal of a change whose `tasks.md` names a path `sc
 - **WHEN** `ateam init` runs in an empty directory
 - **THEN** `.agents/contracts/judge.md` tells a proposal judge to answer "cannot decide" when the change's `tasks.md` names a path `scripts/gate-files.sh` matches, unless the default branch's `.agents/review-policy.json` sets `"judge_gate_proposals": true`
 - **AND** `.agents/contracts/coordinator.md` starts a judge for such a proposal only while that policy sets it, and keeps the `gate-change-approved` at the live head the owner's
+
+### Requirement: OpenSensorHub driver profile
+
+A repository whose committed team settings name the `osh` profile SHALL receive the `osh-driver`, `osh-node` and `osh-consys` agent skills and their client adapters from `ateam init`, checked by `ateam doctor` like every canonical skill. A repository naming no profile SHALL receive unchanged initialization output, and an unknown profile name SHALL fail `ateam doctor --check`.
+
+#### Scenario: Profile named
+
+- **WHEN** `.agents/ateam.json` holds `"profiles": ["osh"]` and `ateam init` runs
+- **THEN** for each of `osh-driver`, `osh-node` and `osh-consys`, `.agents/skills/<name>/SKILL.md`, `.claude/skills/<name>/SKILL.md` and `.gemini/commands/<name>.toml` are written and `ateam doctor --check` passes skill parity
+
+#### Scenario: No profile
+
+- **WHEN** `.agents/ateam.json` names no profile
+- **THEN** `ateam init` writes none of the three OSH skills and its output matches initialization without the setting
+
+#### Scenario: Unknown profile
+
+- **WHEN** `.agents/ateam.json` holds `"profiles": ["nope"]`
+- **THEN** `ateam doctor --check` exits 1 naming the unknown profile
+
+#### Scenario: Skill directions
+
+- **WHEN** an agent reads the `osh-node` and `osh-driver` skills
+- **THEN** it is directed to the official OpenSensorHub node template with `osh-core` pinned to tag `v2.0.5`, to initialize submodules in every new worktree, and to build and test the driver with the project's Gradle wrapper on Java 17
