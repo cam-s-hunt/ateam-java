@@ -281,3 +281,38 @@ func TestParseHunks(t *testing.T) {
 		}
 	}
 }
+
+// Java positions and git hunks share LF coordinates, so lone CRs before a test cannot shift an edited test out of
+// --base scope (a false negative) or shift an unrelated edit into another test (a false positive). Wrong behavior:
+// counting each lone CR as a line, which moved every later declaration past git's hunk (#11, review round 1).
+// spec: openspec/specs/test-attribution/spec.md#Requirement: Diff-scoped attribution
+// spec: test-attribution / Java line terminators and identifiers
+func TestBaseScopeJavaLoneCR(t *testing.T) {
+	const legacy = "class A {\r// one\r// two\r// three\r// four\r\n" +
+		"  @Test\n  void a() {\n    int x = 1;\n  }\n" +
+		"  @Test\n  void b() {\n    int y = 1;\n  }\n}\n"
+	for _, tc := range []struct{ name, from, to, want string }{
+		{"edited test after lone CRs is in scope", "int x = 1;", "int x = 2;", "A.java:3: A.a: missing spec citation\n"},
+		{"edit in one test does not select another", "int y = 1;", "int y = 2;", "A.java:7: A.b: missing spec citation\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := fixture(t, "", "### Requirement: Works\n")
+			if err := os.Remove(filepath.Join(root, "sample_test.go")); err != nil {
+				t.Fatal(err)
+			}
+			writeFiles(t, root, map[string]string{"A.java": legacy})
+			git(t, root, "init", "-q", "-b", "main")
+			git(t, root, "add", ".")
+			git(t, root, "commit", "-q", "-m", "legacy")
+			git(t, root, "checkout", "-q", "-b", "feature")
+			writeFiles(t, root, map[string]string{"A.java": strings.Replace(legacy, tc.from, tc.to, 1)})
+			ds, err := Check(context.Background(), root, "main")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := Format(ds); got != tc.want {
+				t.Fatalf("got %q want %q", got, tc.want)
+			}
+		})
+	}
+}

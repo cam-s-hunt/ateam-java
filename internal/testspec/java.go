@@ -303,7 +303,9 @@ func lexJava(data []byte) ([]javaToken, *javaLexError) {
 	line := 1
 	i := 0
 	advance := func(end int) {
-		line += javaLineCount(src[i:end])
+		// Positions count LF only, as git's hunks and the Go and Rust scanners do, so --base scoping compares like
+		// with like; a lone CR still ends a // comment below (#11, review round 1).
+		line += strings.Count(src[i:end], "\n")
 		i = end
 	}
 	fail := func(startLine int, what string) *javaLexError {
@@ -313,8 +315,6 @@ func lexJava(data []byte) ([]javaToken, *javaLexError) {
 		c := src[i]
 		start, startLine := i, line
 		switch {
-		case c == '\r' && strings.HasPrefix(src[i:], "\r\n"):
-			advance(i + 2)
 		case c == '\n' || c == ' ' || c == '\t' || c == '\r' || c == '\f':
 			advance(i + 1)
 		case strings.HasPrefix(src[i:], "//"):
@@ -382,11 +382,6 @@ func lexJava(data []byte) ([]javaToken, *javaLexError) {
 	return toks, nil
 }
 
-// javaLineCount counts the line terminators in s: LF, a lone CR, and CRLF as one (JLS 3.4).
-func javaLineCount(s string) int {
-	return strings.Count(s, "\n") + strings.Count(s, "\r") - strings.Count(s, "\r\n")
-}
-
 // javaIdentifierIgnorable reports what Java's Character.isIdentifierIgnorable does: the ISO control characters
 // that are not whitespace, and every format (Cf) character.
 func javaIdentifierIgnorable(r rune) bool {
@@ -399,6 +394,11 @@ func javaQuotedEnd(src string, i int, quote byte) (int, bool) {
 	for i < len(src) {
 		switch src[i] {
 		case '\\':
+			// An escape never continues an ordinary literal onto the next line (JLS 3.10.5), so a terminator after
+			// the backslash fails closed like a bare one (#11, review round 1).
+			if i+1 < len(src) && (src[i+1] == '\n' || src[i+1] == '\r') {
+				return 0, false
+			}
 			i += 2
 		case '\n', '\r':
 			return 0, false

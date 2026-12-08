@@ -126,8 +126,9 @@ func TestJavaLineTerminatorsAndIgnorables(t *testing.T) {
 		name, src string
 		want      []declaration
 	}{
+		// Positions stay in git's LF coordinates, so a CR-only file is one line long.
 		{"lone CR ends a line comment", "// note\r@Test\rvoid hidden() {}\r",
-			[]declaration{{File: "X.java", Line: 3, End: 3, Start: 2, Name: "hidden", Comments: []comment{{1, "// note"}}}}},
+			[]declaration{{File: "X.java", Line: 1, End: 1, Start: 1, Name: "hidden", Comments: []comment{{1, "// note"}}}}},
 		{"CRLF counts one line", "// note\r\n@Test\r\nvoid crlf() {}\r\n",
 			[]declaration{{File: "X.java", Line: 3, End: 3, Start: 2, Name: "crlf", Comments: []comment{{1, "// note"}}}}},
 		{"format character inside the name", "@Te\u200cst\nvoid zw() {}\n",
@@ -175,15 +176,20 @@ func TestJavaFailsClosed(t *testing.T) {
 		// Each closes on the next line, so only the newline rule rejects it, not reaching EOF (#11).
 		"string closed on the next line": {"class A { String s = \"a\nb\"; }\n", "parse Java: unterminated string"},
 		"char closed on the next line":   {"class A { char c = '\n'; }\n", "parse Java: unterminated character literal"},
-		"unterminated char":              {"class A { char c = 'x; }\n", "parse Java: unterminated character literal"},
-		"unclosed block comment":         {"/* open\nclass A {}\n", "parse Java: unterminated block comment"},
-		"unbalanced braces":              {"class A {}\n}\n", "parse Java: unbalanced closing brace"},
-		"unclosed brace":                 {"class A {\n", "parse Java: unclosed brace"},
-		"annotation on a field":          {"class A {\n  @Test\n  int x = 1;\n}\n", "test annotation is not on a method"},
-		"annotation on a class":          {"@Test\npublic class A {}\n", "test annotation is not on a method"},
-		"annotation at EOF":              {"@Test\n", "test annotation is not on a method"},
-		"abstract test method":           {"abstract class A {\n  @Test\n  abstract void t();\n}\n", "t: test method has no body"},
-		"unterminated annotation arg":    {"@Test(timeout = 5\nvoid t() {}\n", "parse Java: unterminated annotation"},
+		// A backslash does not carry an ordinary literal over a line terminator either.
+		"string escape before LF":     {"class A { String s = \"a\\\nb\"; }\n", "parse Java: unterminated string"},
+		"string escape before CR":     {"class A { String s = \"a\\\rb\"; }\n", "parse Java: unterminated string"},
+		"char escape before LF":       {"class A { char c = '\\\n'; }\n", "parse Java: unterminated character literal"},
+		"char escape before CR":       {"class A { char c = '\\\r'; }\n", "parse Java: unterminated character literal"},
+		"unterminated char":           {"class A { char c = 'x; }\n", "parse Java: unterminated character literal"},
+		"unclosed block comment":      {"/* open\nclass A {}\n", "parse Java: unterminated block comment"},
+		"unbalanced braces":           {"class A {}\n}\n", "parse Java: unbalanced closing brace"},
+		"unclosed brace":              {"class A {\n", "parse Java: unclosed brace"},
+		"annotation on a field":       {"class A {\n  @Test\n  int x = 1;\n}\n", "test annotation is not on a method"},
+		"annotation on a class":       {"@Test\npublic class A {}\n", "test annotation is not on a method"},
+		"annotation at EOF":           {"@Test\n", "test annotation is not on a method"},
+		"abstract test method":        {"abstract class A {\n  @Test\n  abstract void t();\n}\n", "t: test method has no body"},
+		"unterminated annotation arg": {"@Test(timeout = 5\nvoid t() {}\n", "parse Java: unterminated annotation"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got := scanJavaSource("X.java", []byte(tc.src))
