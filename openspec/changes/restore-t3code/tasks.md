@@ -11,6 +11,7 @@
 - [x] 2.3 Detection mutation (`cmd/ateam/reviewlaunch.go:66`): `task mutate:check` with the `T3CODE_THREAD_ID` case removed. Accept: `detection`. Done: `TestDetectHost/t3code` and `t3code-over-herdr-cli` failed on the mutant, after-run passed.
 - [x] 2.4 Spec deltas (`specs/harness/spec.md`, `specs/model-review/spec.md`) taken from the reverted main specs; the T3 card tests cite `harness / T3 Code in-thread confidence card`, which resolves in this change now and in the main spec after archive. Accept: `task spec:check`, `task test:spec`.
 - [x] 2.5 `task verify` and `ateam doctor --check`. Done at 72ee7db: `task verify` exit 0; doctor 0 violations (warnings: stale local binary and MCP process, shared forge token). Definition of Done diff vs `602595a^`: only README/adoption lines from upstream #719/#720 and #4, the #4 Tool Search lines in `internal/bootstrap/templates.go`, the support table plus T3 row, and the 2.4 citation change.
+- [x] 2.6 Review round 1 (REQUEST CHANGES at dd817d8): `.agents/hosts/t3code.toml:19` describes `modelSelection.options` as an object (`{effort: <e>}` for claude, `{reasoningEffort: <e>}` for codex), matching the current `t3_thread_launch` input schema, and `docs/hosts.md:81` says the same. Accept: `TestLoadHostManifest/shipped-t3code-options-object`; mutation via `cp` + SHA-256 with the array form restored: `detection` (both object assertions failed, file restored and hash verified, after-run passed).
 
 ## 3. Close
 

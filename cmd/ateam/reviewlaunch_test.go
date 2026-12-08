@@ -150,6 +150,23 @@ func TestLoadHostManifest(t *testing.T) {
 			}
 		})
 	}
+	// T3 Code's t3_thread_launch takes modelSelection.options as an object keyed by
+	// the provider's option id; an array of {id, value} is rejected by the tool.
+	t.Run("shipped-t3code-options-object", func(t *testing.T) {
+		shipped, err := loadHostManifest(repoRoot, "t3code")
+		if err != nil || shipped == nil {
+			t.Fatalf("shipped t3code manifest = %+v, %v", shipped, err)
+		}
+		expanded := expandArgs([]string{shipped.Launch.Tool}, values)[0]
+		for _, want := range []string{"{effort: low} for claude", "{reasoningEffort: low} for codex"} {
+			if !strings.Contains(expanded, want) {
+				t.Errorf("shipped t3code launch tool lacks options object %q:\n%s", want, expanded)
+			}
+		}
+		if strings.Contains(expanded, "options: [") || strings.Contains(expanded, "{id: ") {
+			t.Errorf("shipped t3code launch tool still describes options as an array:\n%s", expanded)
+		}
+	})
 	// No gemini reviewer starts under herdr (#539), so the shipped recipe describes none.
 	t.Run("shipped-herdr-no-gemini", func(t *testing.T) {
 		shipped, err := loadHostManifest(repoRoot, "herdr")
