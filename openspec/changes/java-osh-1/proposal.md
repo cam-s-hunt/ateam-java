@@ -1,5 +1,5 @@
 # Proposal: java-osh-1
-Approved-by:
+Approved-by: Cameron S. Hunt (2026-12-07) sha256:bb1266fbc0a9
 
 ## Track
 

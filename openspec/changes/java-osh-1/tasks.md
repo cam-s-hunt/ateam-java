@@ -2,8 +2,7 @@
 
 ## 1. Approval
 
-- [ ] 1.1 Owner approves `proposal.md` and `design.md` at the digest `task spec:queue` prints.
-  Hold: OPEN-Q proposal awaits owner approval
+- [x] 1.1 Owner approves `proposal.md` and `design.md`: Cameron S. Hunt, 2026-12-07, "approve PR 2 at bb1266fbc0a9"; recommended options for D1–D6, OQ1 and OQ2 as ruled.
 
 ## 2. Java support
 
