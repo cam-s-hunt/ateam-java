@@ -14,25 +14,19 @@ const recordTiers = `"model_tiers":{"frontier":["claude:opus"],"workhorse":["cla
 // and returns every generated template file as written.
 func initWithPolicy(t *testing.T, policy string) (string, map[string]string) {
 	t.Helper()
-	root := t.TempDir()
-	if policy != "" {
-		if err := os.MkdirAll(filepath.Join(root, ".agents"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(root, reviewPolicyPath), []byte(policy), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := InitRepo(context.Background(), root, Options{}); err != nil {
+	root, got, err := initWithSettings(t, policy, "")
+	if err != nil {
 		t.Fatalf("init: %v", err)
 	}
-	got := map[string]string{}
-	for rel := range defaultTemplateFiles() {
-		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
-		if err != nil {
-			t.Fatal(err)
-		}
-		got[rel] = string(data)
+	return root, got
+}
+
+// initWith is initWithPolicy plus .agents/ateam.json settings ("" for none).
+func initWith(t *testing.T, policy, settings string) (string, map[string]string) {
+	t.Helper()
+	root, got, err := initWithSettings(t, policy, settings)
+	if err != nil {
+		t.Fatalf("init: %v", err)
 	}
 	return root, got
 }
@@ -167,18 +161,32 @@ func TestInitReviewRecordAIPHasNoPRWorkflow(t *testing.T) {
 }
 
 // spec: openspec/specs/harness/spec.md#Requirement: Agent initialization and configuration parity
+// spec: harness / T3 Code is an opt-in profile where ateam governs
 func TestInitClaimNamesHostCreatedWorktrees(t *testing.T) {
-	// #296: a host may create the worktree, so the Claim exemption names the hosts that do, in both
-	// record modes; #575 removed T3 Code from it. The swap to the AIP sentence still applies.
-	_, none := initWithPolicy(t, "")
-	_, aip := initWithPolicy(t, `{"version":1,"review_record":"aip",`+recordTiers+`}`)
+	// ateam wins over T3 Code (owner ruling 2026-12-08): the Claim exemption names only Enjoy and
+	// herdr, and a T3 thread claims with git worktree add, never T3's worktree mode or t3/ branches,
+	// in both record modes; the swap from the default sentence to the AIP one still applies.
+	const aipPolicy = `{"version":1,"review_record":"aip",` + recordTiers + `}`
+	_, none := initWith(t, "", t3Settings)
+	_, aip := initWith(t, aipPolicy, t3Settings)
+	_, noneOff := initWithPolicy(t, "")
+	_, aipOff := initWithPolicy(t, aipPolicy)
+	for mode, files := range map[string]map[string]string{"default": noneOff, "aip": aipOff} {
+		if strings.Contains(files[".agents/protocol.md"], "T3") {
+			t.Errorf("%s protocol without the t3code profile names T3", mode)
+		}
+	}
 	for mode, files := range map[string]map[string]string{"default": none, "aip": aip} {
 		protocol := files[".agents/protocol.md"]
-		if !strings.Contains(protocol, "`move_to_worktree`"+`, herdr)`) {
-			t.Errorf("%s protocol missing the host-created worktree exemption", mode)
+		for _, want := range []string{"`move_to_worktree`" + `, herdr)`, "in T3 Code, claim with `git worktree add` and bind the thread to that checkout, never T3's worktree mode or `t3/` branches"} {
+			if !strings.Contains(protocol, want) {
+				t.Errorf("%s protocol missing %q", mode, want)
+			}
 		}
-		if strings.Contains(protocol, "T3") || strings.Contains(protocol, "t3/") {
-			t.Errorf("%s protocol still names T3 Code", mode)
+		for _, stale := range []string{"herdr, T3 Code)", "T3 Code names its own"} {
+			if strings.Contains(protocol, stale) {
+				t.Errorf("%s protocol still exempts T3 Code with %q", mode, stale)
+			}
 		}
 	}
 	if strings.Contains(aip[".agents/protocol.md"], "backed by a draft PR on GitHub or Gitea.") {

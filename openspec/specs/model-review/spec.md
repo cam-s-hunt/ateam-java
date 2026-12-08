@@ -3,9 +3,7 @@
 ## Purpose
 
 Define explicit project model routing, stronger independent review, scoped owner exceptions and current evidence validation across GitHub and Gitea.
-
 ## Requirements
-
 ### Requirement: Stronger independent reviewer
 
 On the dormant `review route` / `review check` path, ATeam SHALL require a reviewer run that contributed no implementation and whose actual model is explicitly approved as stronger than every implementation model in the governing project policy. Reasoning effort SHALL be recorded separately and SHALL NOT substitute for model superiority. Same-provider review SHALL be permitted by default; configured cross-provider review SHALL be an additional constraint.
@@ -551,7 +549,7 @@ Every `ateam review notify` command that `ateam review request` hands a reviewer
 
 #### Scenario: Shipped manifests
 
-- **WHEN** `.agents/hosts/enjoy.toml`, `.agents/hosts/herdr.toml`, or `.agents/hosts/herdr-cli.toml` expands `[launch] tool`
+- **WHEN** `.agents/hosts/enjoy.toml`, `.agents/hosts/herdr.toml`, `.agents/hosts/herdr-cli.toml`, or `.agents/hosts/t3code.toml` expands `[launch] tool`
 - **THEN** the text holds the expanded `{notify}` and no bare `ateam review notify`
 - **AND** herdr's finish line passes the reviewer's hc terminal name, `review-pr-<pr>-` followed by the launch's unix seconds, as `--from`
 - **AND** herdr's launch is one `hc run --bg` call that carries the prompt and wraps the agent CLI in `env ATEAM_ROLE=review`, and its notify command is `hc send {return_to}`
@@ -660,3 +658,4 @@ ATeam SHALL read `agy` and `antigravity`, in any case, as the review name `gemin
 
 - **WHEN** a run is given as `agyx:gemini-4-neon:xhigh` or a `reviewed-by:` line names an agent other than claude, codex, gemini or an alias
 - **THEN** it is refused as today
+

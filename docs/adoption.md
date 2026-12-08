@@ -134,7 +134,7 @@ JUnit 4.13).
 
 ## What the host governs
 
-ATeam does not govern what data leaves the machine, who can see the result, which tools a session may run, or what a session may spend. The host runtime (Claude Code, Codex CLI, Gemini CLI, Antigravity, or a wrapper such as Enjoy or herdr) owns these, and ateam cannot see the host's settings. Decide each one before work starts:
+ATeam does not govern what data leaves the machine, who can see the result, which tools a session may run, or what a session may spend. The host runtime (Claude Code, Codex CLI, Gemini CLI, Antigravity, or a wrapper such as Enjoy, herdr or T3 Code) owns these, and ateam cannot see the host's settings. Decide each one before work starts:
 
 | Concern | What ateam does | Where to set it |
 | --- | --- | --- |
@@ -292,7 +292,7 @@ A team can commit settings it chooses in `.agents/ateam.json`. The file is optio
 | `ateam_version` | one release such as `v0.4.7`; unset declares no pin | [`ateam doctor`](#pinning-a-release-per-repository) fails when the running binary or the hook binary is not exactly this release. It replaces the deprecated `.agents/ateam-version` file, which is read only when the key is absent; when both are set and differ, the key wins and doctor warns. |
 | `ateam_command` | one word of letters, digits, `_`, `.`, `/` and `-`, not starting with `-`; unset is `ateam` | The command every notify command handed to a reviewer runs (`ATEAM_HOST=<host> <ateam_command> review notify`, [review launch hosts](hosts.md#optional-review-launch-hosts)). Set it when the pinned binary sits behind a wrapper such as `scripts/ateam` and `ateam` is not on the reviewer's `PATH`; a relative path resolves from the reviewer's working directory, a checkout root. |
 | `queue` | an object whose only key is `max_milestone_issues`, a positive integer; unset is 15 | The queue checks report a milestone holding more open issues than this (Q5 in `ateam state queue-check`). It is advice and gates nothing. |
-| `profiles` | a list of profile names, each at most once; `osh` is the only one; unset names none | `ateam init` writes each named profile's skills and their adapters, and `ateam doctor --check` checks them and fails on an unknown name. `osh` adds `osh-driver`, `osh-node` and `osh-consys` ([Java repositories](#java-repositories)). |
+| `profiles` | a list of profile names, each at most once; `osh` or `t3code`; unset names none | `ateam init` writes each named profile's skills and their adapters, and `ateam doctor --check` checks them and fails on an unknown name. `osh` adds `osh-driver`, `osh-node` and `osh-consys` ([Java repositories](#java-repositories)). `t3code` turns on T3 Code host support: detection from `T3CODE_THREAD_ID`, the T3 card and its skill paragraphs, and the T3 Claim sentence; without it `ateam init` writes nothing about T3 Code. Changing it later makes `ateam doctor --check` report the files to update ([host guide](hosts.md#t3-code-hosts)). |
 | `forges` | a non-empty list of `{provider, base_url, owner, repo}`, at most one per provider; unset keeps auto-detection, and an empty list is an error (omit the key instead) | The committed list replaces forge detection, `ATEAM_FORGE`, and any list edited in the board. The board's forge settings then refuse edits with a 409 that names this file. Tokens never go in this file. |
 
 The file is decoded strictly: an unknown key, a wrong type, an out-of-range value, trailing data, or a file over 64 KiB is an error. `ateam doctor --check` fails on it and names the file, and `ateam init` returns the error. Hooks and state refresh fall back to the defaults so a session is never blocked, so a broken file shows only in doctor. An older ateam rejects a key it does not know, so a new key arrives with a version bump.
@@ -330,7 +330,7 @@ To tell whether the command exists, run `ateam version --json`, which prints `ve
 
 ## Hosts
 
-The herdr app and CLI, Enjoy and the review launch manifests in `.agents/hosts/` are covered in [the host guide](hosts.md).
+The herdr app and CLI, T3 Code and the review launch manifests in `.agents/hosts/` are covered in [the host guide](hosts.md).
 
 ## Unattended agy runs started by a coordinator (opt-in)
 

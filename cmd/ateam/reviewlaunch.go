@@ -53,16 +53,18 @@ func execLaunch(ctx context.Context, argv []string) error {
 var hostName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
 
 // detectHost names the host ateam runs in: ATEAM_HOST first, so a wrong guess
-// is one variable away, then the herdr CLI, herdr app (hc) and Enjoy markers,
-// else cli. The herdr CLI comes before the app: herdr 0.9.5 keeps the
+// is one variable away, then the T3 Code marker (only when t3, the t3code
+// profile, is on: #7), the herdr CLI, herdr app (hc) and Enjoy markers, else cli. The herdr CLI comes before the app: herdr 0.9.5 keeps the
 // outer HC_* in its panes, so a pane inside an hc terminal carries both, and the
-// pane is where the agent sits (#558). return_to is the herdr pane or the hc
-// terminal; Enjoy puts no conversation id in the
+// pane is where the agent sits (#558). return_to is the T3 Code thread, the
+// herdr pane or the hc terminal; Enjoy puts no conversation id in the
 // environment, so its agent passes --return-to.
-func detectHost(getenv func(string) string) (host, returnTo string) {
+func detectHost(getenv func(string) string, t3 bool) (host, returnTo string) {
 	switch {
 	case getenv("ATEAM_HOST") != "":
 		host = getenv("ATEAM_HOST")
+	case t3 && getenv("T3CODE_THREAD_ID") != "":
+		host = "t3code"
 	case getenv("HERDR_ENV") == "1" && getenv("HERDR_PANE_ID") != "":
 		host = "herdr-cli"
 	case getenv("HC_TERMINAL_ID") != "":
@@ -73,6 +75,8 @@ func detectHost(getenv func(string) string) (host, returnTo string) {
 		host = "cli"
 	}
 	switch host {
+	case "t3code":
+		returnTo = getenv("T3CODE_THREAD_ID")
 	case "herdr-cli":
 		returnTo = getenv("HERDR_PANE_ID")
 	case "herdr":
@@ -86,6 +90,32 @@ func detectHost(getenv func(string) string) (host, returnTo string) {
 var errManifest = errors.New("host manifest is malformed: want [launch] and [notify] tables holding command = [\"arg\", ...] string arrays or tool strings")
 
 // loadHostManifest reads .agents/hosts/<host>.toml; a missing file is nil, nil.
+// t3ProfileOn reports whether root's .agents/ateam.json names the t3code profile (#7), which lets
+// detectHost select t3code from T3CODE_THREAD_ID. A missing file is the profile off. An unreadable or
+// invalid file is an error, never off: treating it as off sent a T3 thread's request or notify to
+// another host's markers. With ATEAM_HOST set, detection is explicit and the file is not read.
+func t3ProfileOn(root string, getenv func(string) string) (bool, error) {
+	if getenv("ATEAM_HOST") != "" {
+		return false, nil
+	}
+	settings, _, err := state.LoadSettings(root)
+	if err != nil {
+		return false, err
+	}
+	return settings.HasProfile(state.ProfileT3Code), nil
+}
+
+// hostOrExit detects the host for request and notify, or prints why it cannot and returns false.
+func hostOrExit(root string, getenv func(string) string) (host, returnTo string, ok bool) {
+	t3, err := t3ProfileOn(root, getenv)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "ateam review: cannot detect the host: %v; fix it, or set ATEAM_HOST\n", err)
+		return "", "", false
+	}
+	host, returnTo = detectHost(getenv, t3)
+	return host, returnTo, true
+}
+
 func loadHostManifest(root, host string) (*hostManifest, error) {
 	if !hostName.MatchString(host) {
 		return nil, fmt.Errorf("host name %q must be lower-case letters, digits and hyphens", host)
@@ -209,7 +239,10 @@ func reviewRequest(ctx context.Context, root string, args []string, getenv func(
 			return 2
 		}
 	}
-	host, envReturn := detectHost(getenv)
+	host, envReturn, ok := hostOrExit(root, getenv)
+	if !ok {
+		return 2
+	}
 	spec := launchSpec{PR: pr, HeadSHA: head, Implementers: implementers,
 		Eligible: policy.EligibleReviewers(implementers), Host: host, ReturnTo: envReturn, Launch: review.LaunchManual}
 	spec.Prompt = reviewPrompt(reviewers, spec.Eligible, pr)
@@ -547,7 +580,10 @@ func reviewNotify(ctx context.Context, root string, args []string, getenv func(s
 	}
 	// The target is --return-to alone: the environment names this reviewer's own pane or
 	// thread, and defaulting to it sent the record back to the reviewer with exit 0 (#458).
-	host, session := detectHost(getenv)
+	host, session, ok := hostOrExit(root, getenv)
+	if !ok {
+		return 2
+	}
 	target := *returnTo
 	// The target enters the message as the --return-to of the commands it names.
 	if target != "" && !sessionID.MatchString(target) {
