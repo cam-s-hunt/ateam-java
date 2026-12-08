@@ -1,10 +1,12 @@
 package bootstrap
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -77,6 +79,72 @@ func TestT3ProfileGatesInitOutput(t *testing.T) {
 	}
 }
 
+// Changing the profile does not rewrite files init already wrote, so doctor reports the mismatch both ways
+// and names the fix; init --force replaces the generated text, and a left-over card is the adopter's to
+// delete (#7, round 4).
+// spec: harness / T3 Code is an opt-in profile where ateam governs
+func TestT3ProfileSwitchReportedByDoctor(t *testing.T) {
+	const off = `{"version": 1}`
+	aip := `{"version":1,"review_record":"aip",` + recordTiers + `}`
+	mustInit := func(root string, force bool) {
+		t.Helper()
+		if _, err := InitRepo(context.Background(), root, Options{Force: force}); err != nil {
+			t.Fatalf("init: %v", err)
+		}
+	}
+	has := func(got []string, frag string) bool {
+		return slices.ContainsFunc(got, func(v string) bool { return strings.Contains(v, frag) })
+	}
+	markerFiles := []string{".agents/skills/pickup/SKILL.md", ".agents/skills/handoff/SKILL.md", ".agents/protocol.md", ".agents/skills/coordinate/SKILL.md"}
+	for mode, policy := range map[string]string{"default": "", "aip": aip} {
+		t.Run(mode+"-off-to-on", func(t *testing.T) {
+			root, _ := initWith(t, policy, "")
+			writeTeamSettings(t, root, t3Settings)
+			mustInit(root, false)
+			got := checkT3Profile(root)
+			for _, rel := range markerFiles {
+				if !has(got, rel+": missing") {
+					t.Errorf("doctor did not report %s missing its T3 text: %q", rel, got)
+				}
+			}
+			if !slices.Contains(CheckParity(root), got[0]) {
+				t.Errorf("CheckParity does not carry the T3 profile report %q", got[0])
+			}
+			mustInit(root, true)
+			if got := checkT3Profile(root); len(got) != 0 {
+				t.Errorf("after init --force: %q, want none", got)
+			}
+		})
+		t.Run(mode+"-on-to-off", func(t *testing.T) {
+			root, _ := initWith(t, policy, t3Settings)
+			writeTeamSettings(t, root, off)
+			mustInit(root, false)
+			got := checkT3Profile(root)
+			for _, rel := range append(markerFiles, t3CardPath) {
+				if !has(got, rel+": ") {
+					t.Errorf("doctor did not report left-over T3 text in %s: %q", rel, got)
+				}
+			}
+			mustInit(root, true)
+			if got := checkT3Profile(root); len(got) != 1 || !has(got, t3CardPath+": left over") {
+				t.Errorf("after init --force: %q, want only the left-over card", got)
+			}
+			if err := os.Remove(filepath.Join(root, t3CardPath)); err != nil {
+				t.Fatal(err)
+			}
+			if got := checkT3Profile(root); len(got) != 0 {
+				t.Errorf("after deleting the card: %q, want none", got)
+			}
+		})
+	}
+	for mode, settings := range map[string]string{"fresh-off": "", "fresh-on": t3Settings} {
+		root, _ := initWith(t, "", settings)
+		if got := checkT3Profile(root); len(got) != 0 {
+			t.Errorf("%s: %q, want none", mode, got)
+		}
+	}
+}
+
 // scanNoT3 fails for any file under root that names T3 Code.
 func scanNoT3(t *testing.T, root string) {
 	t.Helper()
@@ -91,7 +159,7 @@ func scanNoT3(t *testing.T, root string) {
 		if err != nil {
 			return err
 		}
-		for _, banned := range []string{"T3CODE_THREAD_ID", "T3 Code", "t3-card"} {
+		for _, banned := range []string{"T3", "t3code", "t3-card", "t3_thread"} {
 			if strings.Contains(string(b), banned) {
 				t.Errorf("init without the profile: %s contains %q", path, banned)
 			}

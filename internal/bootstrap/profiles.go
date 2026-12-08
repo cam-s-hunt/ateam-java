@@ -2,7 +2,11 @@ package bootstrap
 
 import (
 	"embed"
+	"errors"
+	"fmt"
 	"io/fs"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/c360studio/ateam/internal/state"
@@ -92,4 +96,47 @@ var t3SkillClauses = map[string][]string{
 		"`t3code` when `T3CODE_THREAD_ID` is set, ",
 	},
 	".agents/skills/review-pr/SKILL.md": {"; T3 Code reads yours from the environment"},
+}
+
+// t3Markers are what applyT3Profile adds or removes in each generated file, one fragment per file. Changing
+// the profile does not rewrite files init already wrote (it preserves them, as for merge_method), so doctor
+// compares them with the profile; t3CardPath is checked by its presence.
+var t3Markers = []struct{ rel, marker, what string }{
+	{".agents/skills/pickup/SKILL.md", t3CardCondition, "the T3 card paragraph"},
+	{".agents/skills/handoff/SKILL.md", t3CardCondition, "the T3 card paragraph"},
+	{".agents/protocol.md", "never T3's worktree mode", "the Claim step's T3 sentence"},
+	{".agents/skills/coordinate/SKILL.md", "`t3code` when `T3CODE_THREAD_ID` is set", "the T3 detection rule"},
+}
+
+// checkT3Profile reports generated T3 content that disagrees with the t3code profile (#7): missing with the
+// profile on, left over with it off. It names the fix and changes nothing: an adopter's edited file or card
+// is theirs to replace or delete. Missing files and unreadable settings are other checks' reports.
+func checkT3Profile(root string) []string {
+	settings, _, err := state.LoadSettings(root)
+	if err != nil {
+		return nil
+	}
+	on := settings.HasProfile(state.ProfileT3Code)
+	const fix = "; run `ateam init --force`, which backs up each differing file before replacing it, or edit it by hand"
+	var out []string
+	for _, m := range t3Markers {
+		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(m.rel)))
+		if err != nil {
+			continue
+		}
+		switch has := strings.Contains(string(data), m.marker); {
+		case on && !has:
+			out = append(out, fmt.Sprintf("%s: missing %s although %s names the %s profile%s", m.rel, m.what, state.SettingsPath, state.ProfileT3Code, fix))
+		case !on && has:
+			out = append(out, fmt.Sprintf("%s: still has %s although %s does not name the %s profile%s", m.rel, m.what, state.SettingsPath, state.ProfileT3Code, fix))
+		}
+	}
+	_, err = os.Stat(filepath.Join(root, filepath.FromSlash(t3CardPath)))
+	switch {
+	case on && errors.Is(err, fs.ErrNotExist):
+		out = append(out, fmt.Sprintf("%s: missing although %s names the %s profile; run `ateam init`", t3CardPath, state.SettingsPath, state.ProfileT3Code))
+	case !on && err == nil:
+		out = append(out, fmt.Sprintf("%s: left over although %s does not name the %s profile; delete it, or name the profile", t3CardPath, state.SettingsPath, state.ProfileT3Code))
+	}
+	return out
 }

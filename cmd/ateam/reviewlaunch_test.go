@@ -585,6 +585,59 @@ func TestReviewNotifyNeedsReturnTo(t *testing.T) {
 	}
 }
 
+// An unreadable .agents/ateam.json stops automatic host detection in request and notify, rather than
+// reading as the t3code profile off and routing a T3 thread to another host's markers (#7, round 4).
+// An explicit ATEAM_HOST still routes, since detection then reads no settings.
+// spec: harness / T3 Code is an opt-in profile where ateam governs
+func TestReviewHostNeedsReadableSettings(t *testing.T) {
+	const sha = "0123456789abcdef0123456789abcdef01234567"
+	prev := readPullBody
+	readPullBody = func(context.Context, string, int) (string, string, error) { return "", sha, nil }
+	defer func() { readPullBody = prev }()
+	root := t.TempDir()
+	writeLaunchFile(t, root, ".agents/ateam.json", "{")
+	writeLaunchFile(t, root, ".agents/review-policy.json", `{"version":1,"review_launch":"agent",`+launchTiers+`}`)
+	writeLaunchFile(t, root, ".agents/hosts/t3code.toml", "[launch]\ncommand = [\"t3\", \"start\", \"{return_to}\"]\n[notify]\ncommand = [\"t3\", \"thread\", \"send\", \"{return_to}\"]\n")
+	writeLaunchFile(t, root, ".agents/hosts/herdr.toml", "[launch]\ncommand = [\"hc\", \"run\", \"{return_to}\"]\n[notify]\ncommand = [\"hc\", \"send\", \"{return_to}\"]\n")
+	writeLaunchFile(t, root, "record.md", "reviewed-by: codex (gpt-6-astra, xhigh)\nReviewed at "+sha+"\nVerdict: APPROVE\n")
+	record := filepath.Join(root, "record.md")
+	inT3 := map[string]string{"T3CODE_THREAD_ID": "reviewer-thread", "HC_TERMINAL_ID": "outer-terminal"}
+	for _, tc := range []struct {
+		name string
+		call func(env func(string) string, out *bytes.Buffer, run launchRunner) int
+	}{
+		{"request", func(env func(string) string, out *bytes.Buffer, run launchRunner) int {
+			return reviewRequest(context.Background(), root, []string{"--implementer", "claude:opus:high", "42"}, env, out, run)
+		}},
+		{"notify", func(env func(string) string, out *bytes.Buffer, run launchRunner) int {
+			return reviewNotify(context.Background(), root, []string{"--record", record, "--return-to", "author-thread", "42"}, env, out, run)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := &recorder{}
+			var out bytes.Buffer
+			code, stderr := captureStderr(t, func() int { return tc.call(envOf(inT3), &out, rec.run) })
+			if code != 2 || !strings.Contains(stderr, "cannot detect the host") || !strings.Contains(stderr, ".agents/ateam.json") {
+				t.Fatalf("exit %d, stderr %q; want 2 naming the unreadable settings", code, stderr)
+			}
+			if len(rec.calls) != 0 || out.Len() != 0 {
+				t.Fatalf("calls %q, stdout %q; want nothing dispatched or printed", rec.calls, out.String())
+			}
+		})
+	}
+	t.Run("notify-explicit-host", func(t *testing.T) {
+		rec := &recorder{}
+		var out bytes.Buffer
+		env := map[string]string{"ATEAM_HOST": "t3code", "T3CODE_THREAD_ID": "reviewer-thread"}
+		code, stderr := captureStderr(t, func() int {
+			return reviewNotify(context.Background(), root, []string{"--record", record, "--return-to", "author-thread", "42"}, envOf(env), &out, rec.run)
+		})
+		if code != 0 || len(rec.calls) != 1 || rec.calls[0][0] != "t3" || rec.calls[0][3] != "author-thread" {
+			t.Fatalf("exit %d, stderr %q, calls %q; want one t3 send to author-thread", code, stderr, rec.calls)
+		}
+	})
+}
+
 // spec: openspec/specs/model-review/spec.md#Requirement: Review notify text
 func TestReviewNotifyReviewerSession(t *testing.T) {
 	const sha = "0123456789abcdef0123456789abcdef01234567"
