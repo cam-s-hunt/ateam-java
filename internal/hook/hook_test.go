@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -371,6 +372,42 @@ func TestSessionStartDetectsHeadDrift(t *testing.T) {
 	}
 	if strings.Contains(out.AdditionalContext, "Complete dual-forge webhook receiver") {
 		t.Errorf("expected stale handoff 5-field block to be omitted, got:\n%s", out.AdditionalContext)
+	}
+}
+
+// Claude Code rejected ateam's PreCompact output ("hookSpecificOutput.hookEventName: expected one of ...") and
+// would read plain stdout as compaction instructions, so the Claude hook saves the checkpoint and prints nothing.
+// Other agents keep their output. Wrong behavior: a hookSpecificOutput or any context text for Claude (#11).
+// spec: harness / Claude pre-compact
+func TestClaudePreCompactSavesAndPrintsNothing(t *testing.T) {
+	for _, agent := range []string{"claude", "Claude", "codex", "gemini"} {
+		t.Run(agent, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := state.Save(dir, &state.State{Mode: state.ModeOn}); err != nil {
+				t.Fatal(err)
+			}
+			out, err := HandleWithAgent(dir, "pre-compact", agent, strings.NewReader(`{"hook_event_name":"PreCompact","session_id":"sess-11"}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			st, err := state.Load(dir)
+			if err != nil || st.LastHandoff == nil || !st.LastHandoff.AutoCompacted {
+				t.Fatalf("checkpoint not saved: %+v (%v)", st, err)
+			}
+			raw, err := json.Marshal(out)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.EqualFold(agent, "claude") {
+				if out.HasPayload() || strings.Contains(string(raw), "hookSpecificOutput") {
+					t.Fatalf("claude pre-compact printed %s, want nothing", raw)
+				}
+				return
+			}
+			if !out.HasPayload() || !strings.Contains(string(raw), "Auto-handoff checkpoint saved") {
+				t.Fatalf("%s pre-compact output %s lost its checkpoint text", agent, raw)
+			}
+		})
 	}
 }
 
@@ -855,8 +892,12 @@ func TestReview79HookPreCompactAndWorktreeBranchSwitch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("HandleWithAgent pre-compact: %v", err)
 	}
-	if !strings.Contains(compactOut.AdditionalContext, "Goal: Claude main checkpoint before commit") {
-		t.Fatalf("expected pre-compact to preserve SetHandoff goal across RefreshHandoffStaleness, got:\n%s", compactOut.AdditionalContext)
+	// Claude's pre-compact prints nothing Claude Code would reject (#11), so the preserved goal is read from state.
+	if !reflect.DeepEqual(compactOut, Output{}) {
+		t.Fatalf("claude pre-compact output = %+v, want the empty output", compactOut)
+	}
+	if compacted, err := state.Load(dir); err != nil || compacted.LastHandoff == nil || compacted.LastHandoff.Goal != "Claude main checkpoint before commit" {
+		t.Fatalf("expected pre-compact to preserve SetHandoff goal across RefreshHandoffStaleness, got %+v (%v)", compacted.LastHandoff, err)
 	}
 
 	// Finding 3: Switching branch to codex/feat and running session-start must NOT see stale cached Worktrees[main].Head=1111111
@@ -1032,9 +1073,10 @@ func TestPreCompactPreservesOwnHandoffBehindRemoteTip(t *testing.T) {
 		if v != want[i] {
 			t.Errorf("persisted field %d = %q, want %q", i, v, want[i])
 		}
-		if !strings.Contains(out.AdditionalContext, want[i]) {
-			t.Errorf("pre-compact output lost %q:\n%s", want[i], out.AdditionalContext)
-		}
+	}
+	// Claude's pre-compact prints nothing (#11); the session-start below carries the fields back.
+	if out.HasPayload() {
+		t.Errorf("claude pre-compact printed %+v, want nothing", out)
 	}
 
 	out, err = HandleWithAgent(dir, "session-start", "claude", strings.NewReader(`{"session_id":"A"}`))
@@ -1593,8 +1635,9 @@ func TestCodexPreCompactPrintsOnlySystemMessage(t *testing.T) {
 		t.Fatalf("codex held-slot systemMessage = %q", msg)
 	}
 
-	// Claude and Gemini keep both context keys on PreCompact (#519 leaves them unchanged).
-	for _, agent := range []string{"claude", "gemini"} {
+	// Gemini keeps both context keys on PreCompact (#519 leaves it unchanged); Claude prints nothing (#11,
+	// TestClaudePreCompactSavesAndPrintsNothing).
+	for _, agent := range []string{"gemini"} {
 		out, err := HandleWithAgent(t.TempDir(), "pre-compact", agent, strings.NewReader(`{}`))
 		if err != nil {
 			t.Fatalf("%s pre-compact: %v", agent, err)
