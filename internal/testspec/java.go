@@ -23,10 +23,14 @@ const (
 	javaBlockComment
 )
 
+// javaToken positions come in two coordinates (#11, review rounds 1 and 2): line and end count LF only, as git's
+// hunks do, for reported positions and --base scoping; pline and pend count Java's line terminators (CR, LF, CRLF;
+// JLS 3.4), for deciding which comments sit directly above a test or trail code on its line.
 type javaToken struct {
-	kind      javaKind
-	text      string
-	line, end int
+	kind        javaKind
+	text        string
+	line, end   int
+	pline, pend int
 }
 
 // javaTestAnnotations are the last name segments of the JUnit 4 and JUnit 5 annotations that mark a test method.
@@ -65,7 +69,7 @@ func scanJavaSource(rel string, data []byte) []declaration {
 	for i := 0; i < len(toks); i++ {
 		t := toks[i]
 		if t.kind == javaLineComment || t.kind == javaBlockComment {
-			if len(run) == 0 && t.line == lastCode {
+			if len(run) == 0 && t.pline == lastCode {
 				continue
 			}
 			run = append(run, runElem{tok: t})
@@ -76,14 +80,14 @@ func scanJavaSource(rel string, data []byte) []declaration {
 				// An annotation type declaration (@interface): its annotations are meta-annotations, not tests,
 				// so a composed annotation's definition is neither discovered nor rejected.
 				run = nil
-				lastCode = t.end
+				lastCode = t.pend
 				continue
 			}
 			k, last, ok := javaAnnotation(toks, i)
 			if !ok {
 				return []declaration{{File: rel, Line: t.line, Error: "parse Java: unterminated annotation"}}
 			}
-			ann := javaToken{kind: javaPunct, text: "@", line: t.line, end: toks[k].end}
+			ann := javaToken{kind: javaPunct, text: "@", line: t.line, end: toks[k].end, pline: t.pline, pend: toks[k].pend}
 			run = append(run, runElem{tok: ann, test: javaTestAnnotations[last]})
 			i = k
 			continue
@@ -91,7 +95,7 @@ func scanJavaSource(rel string, data []byte) []declaration {
 		if t.kind == javaIdent && javaModifiers[t.text] {
 			// Modifiers may sit before, between or after annotations; they keep the run, and its comments, open.
 			run = append(run, runElem{tok: t})
-			lastCode = t.end
+			lastCode = t.pend
 			continue
 		}
 		isTest := false
@@ -107,16 +111,16 @@ func scanJavaSource(rel string, data []byte) []declaration {
 				}
 			}
 			if d.Error == "" {
-				prev := t.line
+				prev := t.pline
 				for k := len(run) - 1; k >= 0; k-- {
 					e := run[k].tok
-					if e.end+1 < prev {
+					if e.pend+1 < prev {
 						break
 					}
 					if e.kind == javaLineComment || e.kind == javaBlockComment {
 						d.Comments = append(d.Comments, comment{e.line, e.text}) // collected bottom-up, reversed below
 					}
-					prev = e.line
+					prev = e.pline
 				}
 				slices.Reverse(d.Comments)
 			}
@@ -139,7 +143,7 @@ func scanJavaSource(rel string, data []byte) []declaration {
 		case t.kind == javaPunct && t.text == ";":
 			pendingType = ""
 		}
-		lastCode = t.end
+		lastCode = t.pend
 	}
 	if len(types) > 0 {
 		return []declaration{{File: rel, Line: 1, Error: "parse Java: unclosed brace"}}
@@ -300,9 +304,10 @@ type javaLexError struct {
 func lexJava(data []byte) ([]javaToken, *javaLexError) {
 	src := string(data)
 	var toks []javaToken
-	line := 1
+	line, pline := 1, 1
 	i := 0
 	advance := func(end int) {
+		pline += strings.Count(src[i:end], "\n") + strings.Count(src[i:end], "\r") - strings.Count(src[i:end], "\r\n")
 		// Positions count LF only, as git's hunks and the Go and Rust scanners do, so --base scoping compares like
 		// with like; a lone CR still ends a // comment below (#11, review round 1).
 		line += strings.Count(src[i:end], "\n")
@@ -313,8 +318,10 @@ func lexJava(data []byte) ([]javaToken, *javaLexError) {
 	}
 	for i < len(src) {
 		c := src[i]
-		start, startLine := i, line
+		start, startLine, startP := i, line, pline
 		switch {
+		case c == '\r' && strings.HasPrefix(src[i:], "\r\n"): // one terminator, so pline counts it once
+			advance(i + 2)
 		case c == '\n' || c == ' ' || c == '\t' || c == '\r' || c == '\f':
 			advance(i + 1)
 		case strings.HasPrefix(src[i:], "//"):
@@ -324,7 +331,7 @@ func lexJava(data []byte) ([]javaToken, *javaLexError) {
 			if end < 0 {
 				end = len(src) - i
 			}
-			toks = append(toks, javaToken{javaLineComment, strings.TrimRight(src[i:i+end], "\r"), line, line})
+			toks = append(toks, javaToken{javaLineComment, strings.TrimRight(src[i:i+end], "\r"), line, line, pline, pline})
 			i += end
 		case strings.HasPrefix(src[i:], "/*"): // Java block comments do not nest
 			end := strings.Index(src[i+2:], "*/")
@@ -332,14 +339,14 @@ func lexJava(data []byte) ([]javaToken, *javaLexError) {
 				return nil, fail(startLine, "block comment")
 			}
 			advance(i + 2 + end + 2)
-			toks = append(toks, javaToken{javaBlockComment, src[start:i], startLine, line})
+			toks = append(toks, javaToken{javaBlockComment, src[start:i], startLine, line, startP, pline})
 		case strings.HasPrefix(src[i:], `"""`):
 			k, ok := javaTextBlockEnd(src, i+3)
 			if !ok {
 				return nil, fail(startLine, "text block")
 			}
 			advance(k)
-			toks = append(toks, javaToken{javaLiteral, src[start:k], startLine, line})
+			toks = append(toks, javaToken{javaLiteral, src[start:k], startLine, line, startP, pline})
 		case c == '"' || c == '\'':
 			k, ok := javaQuotedEnd(src, i+1, c)
 			if !ok {
@@ -349,7 +356,7 @@ func lexJava(data []byte) ([]javaToken, *javaLexError) {
 				return nil, fail(startLine, "character literal")
 			}
 			advance(k)
-			toks = append(toks, javaToken{javaLiteral, src[start:k], startLine, line})
+			toks = append(toks, javaToken{javaLiteral, src[start:k], startLine, line, startP, pline})
 		case c == '_' || c == '$' || c >= 0x80 || unicode.IsLetter(rune(c)) || unicode.IsDigit(rune(c)):
 			// javac drops identifier-ignorable characters from identifiers, so @Te<U+200C>st is @Test (#11).
 			k := i
@@ -368,14 +375,14 @@ func lexJava(data []byte) ([]javaToken, *javaLexError) {
 			if k == i { // a non-identifier rune
 				_, size := utf8.DecodeRuneInString(src[i:])
 				k = i + size
-				toks = append(toks, javaToken{javaPunct, src[i:k], line, line})
+				toks = append(toks, javaToken{javaPunct, src[i:k], line, line, pline, pline})
 				i = k
 				continue
 			}
-			toks = append(toks, javaToken{javaIdent, name.String(), line, line})
+			toks = append(toks, javaToken{javaIdent, name.String(), line, line, pline, pline})
 			i = k
 		default:
-			toks = append(toks, javaToken{javaPunct, string(c), line, line})
+			toks = append(toks, javaToken{javaPunct, string(c), line, line, pline, pline})
 			i++
 		}
 	}

@@ -288,12 +288,14 @@ func TestParseHunks(t *testing.T) {
 // spec: openspec/specs/test-attribution/spec.md#Requirement: Diff-scoped attribution
 // spec: test-attribution / Java line terminators and identifiers
 func TestBaseScopeJavaLoneCR(t *testing.T) {
-	const legacy = "class A {\r// one\r// two\r// three\r// four\r\n" +
+	legacy := "class A {\r// one\r// two\r// three\r// four\r\n" +
 		"  @Test\n  void a() {\n    int x = 1;\n  }\n" +
-		"  @Test\n  void b() {\n    int y = 1;\n  }\n}\n"
+		"  @Test\n  void b() {\n    int y = 1;\n  }\n" +
+		"\r" + citation[:len(citation)-1] + "\r  @Test\r  void c() {\r    int z = 1;\r  }\n}\n"
 	for _, tc := range []struct{ name, from, to, want string }{
 		{"edited test after lone CRs is in scope", "int x = 1;", "int x = 2;", "A.java:3: A.a: missing spec citation\n"},
 		{"edit in one test does not select another", "int y = 1;", "int y = 2;", "A.java:7: A.b: missing spec citation\n"},
+		{"cited CR-only test passes when edited", "int z = 1;", "int z = 2;", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := fixture(t, "", "### Requirement: Works\n")

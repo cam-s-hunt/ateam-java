@@ -129,6 +129,16 @@ func TestJavaLineTerminatorsAndIgnorables(t *testing.T) {
 		// Positions stay in git's LF coordinates, so a CR-only file is one line long.
 		{"lone CR ends a line comment", "// note\r@Test\rvoid hidden() {}\r",
 			[]declaration{{File: "X.java", Line: 1, End: 1, Start: 1, Name: "hidden", Comments: []comment{{1, "// note"}}}}},
+		// Attachment follows Java's lines while positions stay in git's (review round 2): a citation on the CR line
+		// above a test attaches, a blank CR line detaches it, and a comment trailing code does not attach.
+		{"citation attaches across CR-only lines", citation[:len(citation)-1] + "\r@Test\rvoid cited() {}\r",
+			[]declaration{{File: "X.java", Line: 1, End: 1, Start: 1, Name: "cited", Comments: []comment{{1, strings.TrimSuffix(citation, "\n")}}}}},
+		{"citation on the CR line after code attaches", "int x = 1;\r" + citation[:len(citation)-1] + "\r@Test\rvoid next() {}\r",
+			[]declaration{{File: "X.java", Line: 1, End: 1, Start: 1, Name: "next", Comments: []comment{{1, strings.TrimSuffix(citation, "\n")}}}}},
+		{"blank CR line detaches", citation[:len(citation)-1] + "\r\r@Test\rvoid detached() {}\r",
+			[]declaration{{File: "X.java", Line: 1, End: 1, Start: 1, Name: "detached"}}},
+		{"comment trailing code on a CR line does not attach", "int x = 1; " + citation[:len(citation)-1] + "\r@Test\rvoid trailing() {}\r",
+			[]declaration{{File: "X.java", Line: 1, End: 1, Start: 1, Name: "trailing"}}},
 		{"CRLF counts one line", "// note\r\n@Test\r\nvoid crlf() {}\r\n",
 			[]declaration{{File: "X.java", Line: 3, End: 3, Start: 2, Name: "crlf", Comments: []comment{{1, "// note"}}}}},
 		{"format character inside the name", "@Te\u200cst\nvoid zw() {}\n",
