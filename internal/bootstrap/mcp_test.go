@@ -176,7 +176,8 @@ func TestClientContextCompactionLimits(t *testing.T) {
 	}
 
 	var claudeCfg struct {
-		AutoCompactWindow int `json:"autoCompactWindow"`
+		AutoCompactWindow int               `json:"autoCompactWindow"`
+		Env               map[string]string `json:"env"`
 	}
 	claudeBytes, err := os.ReadFile(filepath.Join(root, ".claude/settings.json"))
 	if err != nil {
@@ -187,6 +188,9 @@ func TestClientContextCompactionLimits(t *testing.T) {
 	}
 	if claudeCfg.AutoCompactWindow != 500000 {
 		t.Fatalf("Claude autoCompactWindow = %d, want 500000", claudeCfg.AutoCompactWindow)
+	}
+	if len(claudeCfg.Env) != 1 || claudeCfg.Env["ENABLE_TOOL_SEARCH"] != "true" {
+		t.Fatalf("Claude env = %v, want only ENABLE_TOOL_SEARCH=true", claudeCfg.Env)
 	}
 
 	var codexCfg struct {
@@ -265,6 +269,86 @@ func TestClientContextCompactionLimits(t *testing.T) {
 			file: ".claude/settings.json",
 			edit: func(s string) string {
 				return strings.Replace(s, `"autoCompactWindow": 500000`, `"autoCompactWindow": 500000.5`, 1)
+			},
+			valid: false,
+		},
+		{
+			name: "Claude tool search false",
+			file: ".claude/settings.json",
+			edit: func(s string) string {
+				return strings.Replace(s, `"ENABLE_TOOL_SEARCH": "true"`, `"ENABLE_TOOL_SEARCH": "false"`, 1)
+			},
+			valid: true,
+		},
+		{
+			name: "Claude tool search auto",
+			file: ".claude/settings.json",
+			edit: func(s string) string {
+				return strings.Replace(s, `"ENABLE_TOOL_SEARCH": "true"`, `"ENABLE_TOOL_SEARCH": "auto"`, 1)
+			},
+			valid: true,
+		},
+		{
+			name: "Claude tool search auto:0",
+			file: ".claude/settings.json",
+			edit: func(s string) string {
+				return strings.Replace(s, `"ENABLE_TOOL_SEARCH": "true"`, `"ENABLE_TOOL_SEARCH": "auto:0"`, 1)
+			},
+			valid: true,
+		},
+		{
+			name: "Claude tool search auto:100",
+			file: ".claude/settings.json",
+			edit: func(s string) string {
+				return strings.Replace(s, `"ENABLE_TOOL_SEARCH": "true"`, `"ENABLE_TOOL_SEARCH": "auto:100"`, 1)
+			},
+			valid: true,
+		},
+		{
+			name: "Claude tool search auto:101 rejected",
+			file: ".claude/settings.json",
+			edit: func(s string) string {
+				return strings.Replace(s, `"ENABLE_TOOL_SEARCH": "true"`, `"ENABLE_TOOL_SEARCH": "auto:101"`, 1)
+			},
+			valid: false,
+		},
+		{
+			name: "Claude tool search auto: with no number rejected",
+			file: ".claude/settings.json",
+			edit: func(s string) string {
+				return strings.Replace(s, `"ENABLE_TOOL_SEARCH": "true"`, `"ENABLE_TOOL_SEARCH": "auto:"`, 1)
+			},
+			valid: false,
+		},
+		{
+			name: "Claude tool search auto:-1 rejected",
+			file: ".claude/settings.json",
+			edit: func(s string) string {
+				return strings.Replace(s, `"ENABLE_TOOL_SEARCH": "true"`, `"ENABLE_TOOL_SEARCH": "auto:-1"`, 1)
+			},
+			valid: false,
+		},
+		{
+			name: "Claude tool search auto:5.5 rejected",
+			file: ".claude/settings.json",
+			edit: func(s string) string {
+				return strings.Replace(s, `"ENABLE_TOOL_SEARCH": "true"`, `"ENABLE_TOOL_SEARCH": "auto:5.5"`, 1)
+			},
+			valid: false,
+		},
+		{
+			name: "Claude tool search yes rejected",
+			file: ".claude/settings.json",
+			edit: func(s string) string {
+				return strings.Replace(s, `"ENABLE_TOOL_SEARCH": "true"`, `"ENABLE_TOOL_SEARCH": "yes"`, 1)
+			},
+			valid: false,
+		},
+		{
+			name: "Claude tool search JSON boolean rejected",
+			file: ".claude/settings.json",
+			edit: func(s string) string {
+				return strings.Replace(s, `"ENABLE_TOOL_SEARCH": "true"`, `"ENABLE_TOOL_SEARCH": true`, 1)
 			},
 			valid: false,
 		},

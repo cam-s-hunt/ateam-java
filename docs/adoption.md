@@ -117,6 +117,12 @@ A single compiled executable does not mean every command works without external 
 | herdr app (optional) | The herdr app (herdr-core, `hc`; checked with 0.1.23). Without it nothing changes: every herdr app behavior is gated on `HC_TERMINAL_ID`. |
 | herdr CLI (optional) | The herdr terminal multiplexer (`herdr`, 0.9.5), for machines the app does not run on, such as Intel Macs. Install it from herdr, not a package manager: the release binary from github.com/herdrdev/herdr/releases or `herdr.dev/install.sh`. Without it nothing changes: every herdr CLI behavior is gated on `HERDR_ENV=1` with `HERDR_PANE_ID`. |
 
+## Context and token tooling
+
+`ateam init` pins MCP tool search on in the generated `.claude/settings.json`. Language-server plugins, Code Mode,
+rtk and Context7 are opt-ins for each person or project, and some reviewed settings are not adopted. The
+[context tooling guide](context-tooling.md) says where each one lives and why.
+
 ## Pinning a release per repository
 
 The [README](../README.md#install-a-release-adopters) installs one `ateam` per machine. This section is for a repository that must run a specific release.
