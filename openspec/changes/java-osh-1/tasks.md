@@ -15,7 +15,7 @@
 ## 3. OSH profile
 
 - [ ] 3.1 D4: `profiles` in `internal/state/settings.go:31-40`, validated by `ateam doctor --check` (unknown name fails); `templateFiles` (`internal/bootstrap/reviewrecord.go:70`) adds the `osh-driver` skill and both adapters only when it names `osh`. Accept: init output without `profiles` is byte-identical to `main`; with it, the three files exist and doctor parity passes; doctor fails on `"profiles": ["nope"]`.
-- [ ] 3.2 Write `.agents/skills/osh-driver/SKILL.md` per design D4 "Skill content". Accept: wording test pins `v2.0.5` and the per-worktree `git submodule update --init` step.
+- [ ] 3.2 Write `.agents/skills/osh-driver/SKILL.md` per design D4 "Skill content" and OQ1, drawing on the two OSH reference repositories only after `gh api repos/cam-s-hunt/ateam-java --jq .visibility` prints `private`. Accept: wording test pins `v2.0.5` and the per-worktree `git submodule update --init` step.
 - [ ] 3.3 D6: follow the skill in a scratch node outside this repository on JDK 17: simulated driver, `./gradlew build` green, cited tests, `ateam test-spec` green there, a PIT run with its mapped verdicts. Record commands, JDK version, exit codes and test counts here.
 
 ## 4. Verify and close

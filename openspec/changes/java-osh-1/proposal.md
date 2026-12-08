@@ -16,7 +16,7 @@ Approving accepts the recommended option of each decision unless you name anothe
 - **D5. Java mutation evidence comes from PIT, not `ateam mutate`** (recommended). The guide and protocol give a PIT recipe and map its outcomes onto detection, survivor, invalid and inconclusive, as they do for Rust's cargo-mutants. `ateam mutate` stays Go-only.
 - **D6. The profile is proven by a recorded manual build, not a new CI job** (recommended (a)). The implementer builds and tests a simulated driver against the 2.0.5 tag on Java 17 and records the commands and results in `tasks.md`. (b) a CI job: it touches protected workflow files, needs Java and network in every run, and adds minutes to each check.
 
-- **OQ1. The private reference repositories you named are not named or quoted in this public repository** (owner ruling; recommended (a)). Their practices are restated only where public OpenSensorHub sources confirm them. (b) name them as further reading, after their owners agree.
+- **OQ1. The two OSH reference repositories you named are used directly, once this repository is private** (owner ruling 2026-12-07: "Make ateam-java private so we can use the references from those two repos"). The skill may name them, adapt their practices and point adopters to their plugin and conformance scripts, re-checked against `v2.0.5`. No content from them is committed while this repository is public.
 - **OQ2. Their extra conventions wait for later changes** (owner ruling; recommended). Per-test requirement comments, a fixed sensor ID pattern, auto-start off by default, and a smoke test against a running node are left out for now.
 
 ## Why

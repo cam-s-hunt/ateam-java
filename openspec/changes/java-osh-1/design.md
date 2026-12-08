@@ -112,9 +112,8 @@ None. Adopters with submodules see a one-time drop in debt counts; no `profiles`
 
 ## Open Questions
 
-- **Owner ruling: OQ1.** The owner named two private reference repositories with OSH driver practices and skills.
-  This repository is public and they have no licence: the skill restates only practices public OSH sources confirm.
-  Recommended: (a) do not name them here; (b) name them as further reading once their owners agree.
+- **OQ1, ruled 2026-12-07:** use both private reference repositories once this repository is private; until then
+  task 3.2 commits nothing taken from them. Their osh-core citations predate `v2.0.5` and are re-checked.
 - **Owner ruling: OQ2.** Extra conventions from those references: per-test `Requirement:`/`Scenario:` comments
   beside `// spec:`, a fixed sensor UID pattern, `autoStart` off by default, and a node-level smoke test against a
   running node in D6. Recommended: none now; later changes can add each when a real driver needs it.
