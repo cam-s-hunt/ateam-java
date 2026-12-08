@@ -1050,7 +1050,7 @@ Pickup SHALL show an attributed, bounded goal preview for every other handoff sl
 
 #### Scenario: Pickup names the owner of a host-created branch
 
-- **WHEN** pickup renders a linked worktree whose branch has no agent prefix (made by hand or by a host, such as `feature/<topic>`)
+- **WHEN** pickup renders a linked worktree whose branch has no agent prefix (a host such as T3 Code created it on `t3/<topic>`)
 - **THEN** its line names the agent from that worktree's handoff slot for the branch, else from its writer lease, else `owner unknown`
 
 #### Scenario: The coordinator worktree is kept
@@ -1276,7 +1276,7 @@ When `.agents/hosts/<host>.toml` exists for the detected host, ateam SHALL read 
 
 #### Scenario: Detection order
 - **WHEN** no `ATEAM_HOST` is set
-- **THEN** the host is `herdr-cli` when `HERDR_ENV` is `1` and `HERDR_PANE_ID` is non-empty, else `herdr` when `HC_TERMINAL_ID` is non-empty, else `enjoy` when `ENJOY_MCP_ENDPOINT` is set, else `cli`
+- **THEN** the host is `t3code` when `T3CODE_THREAD_ID` is set, else `herdr-cli` when `HERDR_ENV` is `1` and `HERDR_PANE_ID` is non-empty, else `herdr` when `HC_TERMINAL_ID` is non-empty, else `enjoy` when `ENJOY_MCP_ENDPOINT` is set, else `cli`
 - **AND** under `herdr-cli` the `return_to` is `HERDR_PANE_ID`, also when `HC_TERMINAL_ID` is set; under `herdr` it is `HC_TERMINAL_ID`; and `HERDR_ENV=1` with no `HERDR_PANE_ID` selects `cli`
 
 #### Scenario: Placeholders
@@ -1284,8 +1284,8 @@ When `.agents/hosts/<host>.toml` exists for the detected host, ateam SHALL read 
 - **THEN** each is replaced by the launch spec's value
 
 #### Scenario: Override wins
-- **WHEN** `ATEAM_HOST=enjoy` and `HC_TERMINAL_ID` are both set
-- **THEN** the detected host is `enjoy`
+- **WHEN** `ATEAM_HOST=herdr` and `T3CODE_THREAD_ID` are both set
+- **THEN** the detected host is `herdr`
 
 #### Scenario: Placeholder inside an argument
 - **WHEN** a `launch` argument is `--prompt={prompt}`
@@ -1296,7 +1296,7 @@ When `.agents/hosts/<host>.toml` exists for the detected host, ateam SHALL read 
 - **THEN** `ateam review request` exits non-zero with a fixed-text reason
 
 #### Scenario: Shipped host manifests name the selected reviewer run
-- **WHEN** `.agents/hosts/enjoy.toml`, `.agents/hosts/herdr.toml`, or `.agents/hosts/herdr-cli.toml` expands `[launch] tool`
+- **WHEN** `.agents/hosts/enjoy.toml`, `.agents/hosts/t3code.toml`, `.agents/hosts/herdr.toml`, or `.agents/hosts/herdr-cli.toml` expands `[launch] tool`
 - **THEN** the reviewer prompt names `{agent}`, `{model}`, and `{effort}` and tells the reviewer to use them in `reviewed-by:`
 
 ### Requirement: Review record in the forge cache and pickup
@@ -2172,7 +2172,7 @@ When `HERDR_ENV` is `1` and `HERDR_PANE_ID` is non-empty, the writer lease SHALL
 - **AND** `ateam doctor --check` still passes on those warnings alone
 
 #### Scenario: Shipped manifests
-- **WHEN** `.agents/hosts/` holds this repository's `enjoy.toml`, `herdr.toml` and `herdr-cli.toml`
+- **WHEN** `.agents/hosts/` holds this repository's `enjoy.toml`, `herdr.toml`, `herdr-cli.toml` and `t3code.toml`
 - **THEN** doctor adds no host-manifest warning
 
 #### Scenario: A local adaptation keeps every required token
@@ -2409,3 +2409,23 @@ A repository whose committed team settings name the `osh` profile SHALL receive 
 
 - **WHEN** an agent reads the `osh-node` and `osh-driver` skills
 - **THEN** it is directed to the official OpenSensorHub node template with `osh-core` pinned to tag `v2.0.5`, to initialize submodules in every new worktree, and to build and test the driver with the project's Gradle wrapper on Java 17
+
+### Requirement: T3 Code in-thread confidence card
+
+The pickup and handoff skills SHALL, only when the T3 Code `html_render` tool is available and `T3CODE_THREAD_ID` is non-empty, render one card with `html_render` after their text report, built from `.agents/skills/handoff/t3-card.html`, and SHALL write `not checked` for any fact not read in that turn. On any other host they SHALL render nothing. The template SHALL contain no script and no remote URL.
+
+#### Scenario: Generated template stays static and small
+
+- **WHEN** `ateam init` writes `.agents/skills/handoff/t3-card.html`
+- **THEN** the file contains no `<script` and no `http`, is under 8,192 bytes, and contains the Proposal, Claim, Gates, Review and Merge rows and the not-verified region
+
+#### Scenario: Paragraph only under the T3 condition
+
+- **WHEN** `ateam init` writes the pickup and handoff skills
+- **THEN** each contains exactly one card paragraph, which begins with the condition that `html_render` is available and `T3CODE_THREAD_ID` is non-empty and names `t3-card.html`
+
+#### Scenario: Card rows and agent-written text
+
+- **WHEN** a skill fills the card in a T3 thread
+- **THEN** the card shows the Proposal, Claim, Gates, Review and Merge rows, and the handoff goal and done-when appear only in the region labelled `Agent-written (not verified)`
+

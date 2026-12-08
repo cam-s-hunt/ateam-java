@@ -15,4 +15,4 @@
 
 ## 3. Close
 
-- [ ] 3.1 After the approving review record: archive this change in a document-only commit, ask for the owner's `gate-change-approved` at the live head, and arm auto-merge.
+- [x] 3.1 After the approving review record: archive this change in a document-only commit, ask for the owner's `gate-change-approved` at the live head, and arm auto-merge. Archived after the approving record (codex (gpt-6-astra, high), APPROVE at e769978, round 3 after the main merge; round 1 REQUEST CHANGES at dd817d8 fixed in eb7e7c4, round 2 APPROVE).
