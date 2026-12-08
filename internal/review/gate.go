@@ -971,15 +971,15 @@ func gateCommitAllowed(c gateCommit, prFiles []gateFile) bool {
 }
 
 var (
-	gateAgent = regexp.MustCompile(`(?i)claude|codex|gemini`)
+	gateAgent = regexp.MustCompile(`(?i)claude|codex|gemini|agy|antigravity`)
 	// The model is the parenthesised group directly after the first agent name
 	// (spaces and backticks allowed between), with a character other than a
 	// space in it.
-	gateModel  = regexp.MustCompile("^[ \\t]*`?(?i:claude|codex|gemini)`?[ \\t]*\\([^)]*[^\\s\\p{Z})][^)]*\\)")
-	gateRunsRe = regexp.MustCompile("^[ \\t]*`?((?i:claude|codex|gemini))`?[ \\t]*\\(([^)]*)\\)")
+	gateModel  = regexp.MustCompile("^[ \\t]*`?(?i:claude|codex|gemini|agy|antigravity)`?[ \\t]*\\([^)]*[^\\s\\p{Z})][^)]*\\)")
+	gateRunsRe = regexp.MustCompile("^[ \\t]*`?((?i:claude|codex|gemini|agy|antigravity))`?[ \\t]*\\(([^)]*)\\)")
 	// A later group on the line, read after the one at its start (#455).
-	gateGroupRe = regexp.MustCompile("`?((?i:claude|codex|gemini))`?[ \\t]*\\(([^)]*)\\)")
-	gateByRe    = regexp.MustCompile("(?i)reviewed-by:[ \\t]*`?(claude|codex|gemini)")
+	gateGroupRe = regexp.MustCompile("`?((?i:claude|codex|gemini|agy|antigravity))`?[ \\t]*\\(([^)]*)\\)")
+	gateByRe    = regexp.MustCompile("(?i)reviewed-by:[ \\t]*`?(claude|codex|gemini|agy|antigravity)")
 	// The designations of a reviewed commit; the first three start at a word
 	// boundary, the last at a line start (scanned with a line feed prepended).
 	gateDesignators = []*regexp.Regexp{
@@ -1018,7 +1018,7 @@ func gateAgents(s string) []string {
 		if gateRuneBefore(s, m[0], gateLetterOrDigit) || gateRuneAt(s, m[1], gateLetterOrDigit) {
 			continue
 		}
-		found = append(found, strings.ToLower(s[m[0]:m[1]]))
+		found = append(found, reviewName(s[m[0]:m[1]]))
 	}
 	slices.Sort(found)
 	return slices.Compact(found)
@@ -1042,11 +1042,11 @@ func gateGroups(rest string) [][2]string {
 	if m == nil {
 		return nil
 	}
-	groups := [][2]string{{strings.ToLower(rest[m[2]:m[3]]), rest[m[4]:m[5]]}}
+	groups := [][2]string{{reviewName(rest[m[2]:m[3]]), rest[m[4]:m[5]]}}
 	tail := rest[m[1]:]
 	for _, g := range gateGroupRe.FindAllStringSubmatchIndex(tail, -1) {
 		if !gateRuneBefore(tail, g[2], gateLetterOrDigit) {
-			groups = append(groups, [2]string{strings.ToLower(tail[g[2]:g[3]]), tail[g[4]:g[5]]})
+			groups = append(groups, [2]string{reviewName(tail[g[2]:g[3]]), tail[g[4]:g[5]]})
 		}
 	}
 	return groups
@@ -1121,7 +1121,7 @@ func recordAgent(body string) (string, bool) {
 	var by []string
 	for _, m := range gateByRe.FindAllStringSubmatchIndex(body, -1) {
 		if !gateRuneAt(body, m[3], gateLetterOrDigit) {
-			by = append(by, strings.ToLower(body[m[2]:m[3]]))
+			by = append(by, reviewName(body[m[2]:m[3]]))
 		}
 	}
 	slices.Sort(by)
@@ -1266,7 +1266,7 @@ func gateFailedRecord(body, reviewer string, commits []gateCommit) string {
 			}
 		}
 		for _, m := range gateByRe.FindAllStringSubmatchIndex(t, -1) {
-			if !gateRuneAt(t, m[3], gateLetterOrDigit) && strings.EqualFold(t[m[2]:m[3]], reviewer) {
+			if !gateRuneAt(t, m[3], gateLetterOrDigit) && reviewName(t[m[2]:m[3]]) == reviewer {
 				named = true
 			}
 		}

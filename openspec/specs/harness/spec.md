@@ -1040,7 +1040,7 @@ Pickup SHALL show an attributed, bounded goal preview for every other handoff sl
 
 #### Scenario: Pickup names the owner of a host-created branch
 
-- **WHEN** pickup renders a linked worktree whose branch has no agent prefix (a host such as T3 Code created it on `t3/<topic>`)
+- **WHEN** pickup renders a linked worktree whose branch has no agent prefix (made by hand or by a host, such as `feature/<topic>`)
 - **THEN** its line names the agent from that worktree's handoff slot for the branch, else from its writer lease, else `owner unknown`
 
 #### Scenario: The coordinator worktree is kept
@@ -1266,7 +1266,7 @@ When `.agents/hosts/<host>.toml` exists for the detected host, ateam SHALL read 
 
 #### Scenario: Detection order
 - **WHEN** no `ATEAM_HOST` is set
-- **THEN** the host is `t3code` when `T3CODE_THREAD_ID` is set, else `herdr-cli` when `HERDR_ENV` is `1` and `HERDR_PANE_ID` is non-empty, else `herdr` when `HC_TERMINAL_ID` is non-empty, else `enjoy` when `ENJOY_MCP_ENDPOINT` is set, else `cli`
+- **THEN** the host is `herdr-cli` when `HERDR_ENV` is `1` and `HERDR_PANE_ID` is non-empty, else `herdr` when `HC_TERMINAL_ID` is non-empty, else `enjoy` when `ENJOY_MCP_ENDPOINT` is set, else `cli`
 - **AND** under `herdr-cli` the `return_to` is `HERDR_PANE_ID`, also when `HC_TERMINAL_ID` is set; under `herdr` it is `HC_TERMINAL_ID`; and `HERDR_ENV=1` with no `HERDR_PANE_ID` selects `cli`
 
 #### Scenario: Placeholders
@@ -1274,8 +1274,8 @@ When `.agents/hosts/<host>.toml` exists for the detected host, ateam SHALL read 
 - **THEN** each is replaced by the launch spec's value
 
 #### Scenario: Override wins
-- **WHEN** `ATEAM_HOST=herdr` and `T3CODE_THREAD_ID` are both set
-- **THEN** the detected host is `herdr`
+- **WHEN** `ATEAM_HOST=enjoy` and `HC_TERMINAL_ID` are both set
+- **THEN** the detected host is `enjoy`
 
 #### Scenario: Placeholder inside an argument
 - **WHEN** a `launch` argument is `--prompt={prompt}`
@@ -1286,7 +1286,7 @@ When `.agents/hosts/<host>.toml` exists for the detected host, ateam SHALL read 
 - **THEN** `ateam review request` exits non-zero with a fixed-text reason
 
 #### Scenario: Shipped host manifests name the selected reviewer run
-- **WHEN** `.agents/hosts/enjoy.toml`, `.agents/hosts/t3code.toml`, `.agents/hosts/herdr.toml`, or `.agents/hosts/herdr-cli.toml` expands `[launch] tool`
+- **WHEN** `.agents/hosts/enjoy.toml`, `.agents/hosts/herdr.toml`, or `.agents/hosts/herdr-cli.toml` expands `[launch] tool`
 - **THEN** the reviewer prompt names `{agent}`, `{model}`, and `{effort}` and tells the reviewer to use them in `reviewed-by:`
 
 ### Requirement: Review record in the forge cache and pickup
@@ -1485,25 +1485,6 @@ When `.codex/hooks.json` satisfies doctor's Codex hook check, `ateam doctor` SHA
 
 - **WHEN** `ateam doctor` runs in a repository whose `.agents/review-policy.json` sets `required_checks`
 - **THEN** it warns `.agents/review-policy.json: required_checks is deprecated; rename it to reviewer_checks`, and it does not warn for a policy using `reviewer_checks` or setting neither key
-
-### Requirement: T3 Code in-thread confidence card
-
-The pickup and handoff skills SHALL, only when the T3 Code `html_render` tool is available and `T3CODE_THREAD_ID` is non-empty, render one card with `html_render` after their text report, built from `.agents/skills/handoff/t3-card.html`, and SHALL write `not checked` for any fact not read in that turn. On any other host they SHALL render nothing. The template SHALL contain no script and no remote URL.
-
-#### Scenario: Generated template stays static and small
-
-- **WHEN** `ateam init` writes `.agents/skills/handoff/t3-card.html`
-- **THEN** the file contains no `<script` and no `http`, is under 8,192 bytes, and contains the Proposal, Claim, Gates, Review and Merge rows and the not-verified region
-
-#### Scenario: Paragraph only under the T3 condition
-
-- **WHEN** `ateam init` writes the pickup and handoff skills
-- **THEN** each contains exactly one card paragraph, which begins with the condition that `html_render` is available and `T3CODE_THREAD_ID` is non-empty and names `t3-card.html`
-
-#### Scenario: Card rows and agent-written text
-
-- **WHEN** a skill fills the card in a T3 thread
-- **THEN** the card shows the Proposal, Claim, Gates, Review and Merge rows, and the handoff goal and done-when appear only in the region labelled `Agent-written (not verified)`
 
 ### Requirement: Bounded board reads
 
@@ -2181,7 +2162,7 @@ When `HERDR_ENV` is `1` and `HERDR_PANE_ID` is non-empty, the writer lease SHALL
 - **AND** `ateam doctor --check` still passes on those warnings alone
 
 #### Scenario: Shipped manifests
-- **WHEN** `.agents/hosts/` holds this repository's `enjoy.toml`, `herdr.toml`, `herdr-cli.toml` and `t3code.toml`
+- **WHEN** `.agents/hosts/` holds this repository's `enjoy.toml`, `herdr.toml` and `herdr-cli.toml`
 - **THEN** doctor adds no host-manifest warning
 
 #### Scenario: A local adaptation keeps every required token
@@ -2339,3 +2320,58 @@ The documentation SHALL state, for each context-reduction tool and Claude Code s
 - **WHEN** a reader looks up the adaptive-thinking switch, the LSP-tool switch, the Explore variable or gortex
 - **THEN** the guide names it as not adopted and gives the reason
 
+### Requirement: Coordinator host capacity
+
+The shipped `coordinate` skill SHALL, before starting any developer, judge or reviewer run, close finished helpers, then check its live sessions against a session cap, its live reviewers against a lower reviewer cap, and free disk against a floor. It SHALL hold a launch at a limit rather than drop it, keep a slot for a judge or reviewer, name a capacity deadlock, and never stop a running session or close a developer session before its `closed` handoff.
+
+#### Scenario: A launch at a limit is held and named
+
+- **WHEN** the coordinator would start a run while its live sessions are at the cap, or a reviewer while its live reviewers are at the reviewer cap, or while free disk is under the floor
+- **THEN** the shipped skill holds that launch, names it and the limit it met in the next owner message, retries it at the next wake-up, and stops no running session
+
+#### Scenario: One snapshot, helpers before developers
+
+- **WHEN** the coordinator checks capacity under the herdr app
+- **THEN** the shipped skill reads one `hc ls --json` snapshot, keeps the entries whose `parent` is the coordinator, and counts them by name (`dev-`, `judge-` and `review-pr-`), since that JSON carries no labels, closes eligible finished helpers first, starts held helpers that started units wait on before any developer, and starts a developer only while one slot under the session cap stays free for a judge or reviewer
+
+#### Scenario: All developers waiting is a named capacity deadlock
+
+- **WHEN** every counted live session is a developer waiting on a judge, a reviewer or the owner and the helper it needs is held at the session cap, or the session cap is below 2
+- **THEN** the shipped skill names a capacity deadlock in the owner message with the actions that clear it (raise the cap on that machine, or end a session), stops retrying that launch until the owner answers or a session ends, and stops no session itself
+
+#### Scenario: Overrides are per machine and validated
+
+- **WHEN** `ATEAM_MAX_SESSIONS`, `ATEAM_MAX_REVIEWERS` or `ATEAM_MIN_FREE_GIB` is set in the coordinator's environment
+- **THEN** the shipped skill uses it only when it is a whole number of at least 1, and otherwise the machine-derived default (sessions: CPU cores; reviewers: a quarter of the cores, at least one; floor: 10 GiB, a heuristic), and no committed file sets these limits
+
+#### Scenario: Finished helpers are closed
+
+- **WHEN** a judge's ruling has been posted, its wake-up has arrived and its terminal is idle, or a reviewer meets the same three conditions and its latest record approves, its pull request is closed, or it declined further rounds
+- **THEN** the shipped skill ends and removes that terminal
+
+#### Scenario: A developer is closed only after its closed handoff
+
+- **WHEN** a developer run has handed off `closed`, its wake-up has arrived and its terminal is idle
+- **THEN** the shipped skill ends and removes that terminal, and never ends or removes a developer session that has not handed off `closed`
+
+#### Scenario: A reviewer that requested changes reviews the fixes
+
+- **WHEN** a reviewer posts `Verdict: REQUEST CHANGES`, its wake-up arrives and its terminal goes idle, and the developer then fixes the findings and hands off `ready`
+- **THEN** the shipped skill has kept that reviewer's terminal open, counting it toward both caps, and sends the next round to the same session through the `ateam review request --reviewer-session` line
+
+### Requirement: Judge approval of gate-file proposals under a second opt-in
+
+A judge SHALL approve the proposal of a change whose `tasks.md` names a path `scripts/gate-files.sh` matches only while the `.agents/review-policy.json` committed on the default branch sets both `hold_my_beer: true` and `judge_gate_proposals: true`. `judge_gate_proposals` SHALL be an optional boolean, absent meaning false. `gate-change-approved` SHALL stay the owner's whatever the policy sets.
+
+#### Scenario: Policy accepts the gate-proposal opt-in
+
+- **WHEN** `.agents/review-policy.json` sets `"judge_gate_proposals": true`, sets it `false`, or omits it
+- **THEN** policy validation accepts it, reading true, false and false
+- **AND WHEN** it sets `"judge_gate_proposals": "true"`
+- **THEN** policy validation rejects the policy
+
+#### Scenario: Init ships the gate-proposal opt-in
+
+- **WHEN** `ateam init` runs in an empty directory
+- **THEN** `.agents/contracts/judge.md` tells a proposal judge to answer "cannot decide" when the change's `tasks.md` names a path `scripts/gate-files.sh` matches, unless the default branch's `.agents/review-policy.json` sets `"judge_gate_proposals": true`
+- **AND** `.agents/contracts/coordinator.md` starts a judge for such a proposal only while that policy sets it, and keeps the `gate-change-approved` at the live head the owner's

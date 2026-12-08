@@ -378,3 +378,23 @@ func TestHoldMyBeerPolicy(t *testing.T) {
 		})
 	}
 }
+
+// spec: harness / Judge approval of gate-file proposals under a second opt-in
+func TestJudgeGateProposalsPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		name, field string
+		want, ok    bool
+	}{
+		{"absent", ``, false, true},
+		{"true", `,"judge_gate_proposals":true`, true, true},
+		{"false", `,"judge_gate_proposals":false`, false, true},
+		{"string", `,"judge_gate_proposals":"true"`, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, err := ParsePolicy([]byte(strings.Replace(tiersPolicy, `"cross_provider":false`, `"cross_provider":false`+tc.field, 1)))
+			if (err == nil) != tc.ok || p.JudgeGateProposals != tc.want {
+				t.Fatalf("judge_gate_proposals = %v, err %v; want %v, ok %v", p.JudgeGateProposals, err, tc.want, tc.ok)
+			}
+		})
+	}
+}

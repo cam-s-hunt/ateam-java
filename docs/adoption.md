@@ -75,7 +75,7 @@ Docker-only: replace the `cargo` lines with `docker build --target test .` (a st
 
 ## What the host governs
 
-ATeam does not govern what data leaves the machine, who can see the result, which tools a session may run, or what a session may spend. The host runtime (Claude Code, Codex CLI, Gemini CLI, Antigravity, or a wrapper such as Enjoy, herdr or T3 Code) owns these, and ateam cannot see the host's settings. Decide each one before work starts:
+ATeam does not govern what data leaves the machine, who can see the result, which tools a session may run, or what a session may spend. The host runtime (Claude Code, Codex CLI, Gemini CLI, Antigravity, or a wrapper such as Enjoy or herdr) owns these, and ateam cannot see the host's settings. Decide each one before work starts:
 
 | Concern | What ateam does | Where to set it |
 | --- | --- | --- |
@@ -270,7 +270,7 @@ To tell whether the command exists, run `ateam version --json`, which prints `ve
 
 ## Hosts
 
-The herdr app and CLI, T3 Code and the review launch manifests in `.agents/hosts/` are covered in [the host guide](hosts.md).
+The herdr app and CLI, Enjoy and the review launch manifests in `.agents/hosts/` are covered in [the host guide](hosts.md).
 
 ## Unattended agy runs started by a coordinator (opt-in)
 
@@ -299,8 +299,8 @@ ATeam does not write agy's own settings: they are per user, in `~/.gemini/antigr
   "toolPermission": "proceed-in-sandbox",
   "permissions": {
     "allow": [
-      "command(ateam)", "command(git)", "command(gh)", "command(go)",
-      "command(task)", "command(hc)",
+      "command(ateam)", "command(scripts/ateam)", "command(git)", "command(gh)",
+      "command(go)", "command(task)", "command(hc)",
       "read_file(/Users/<you>/.config/gh)"
     ]
   },
@@ -311,8 +311,9 @@ ATeam does not write agy's own settings: they are per user, in `~/.gemini/antigr
 - `showTips: false` removes the rotating tips under the spinner. To hide the startup logo and the account email in the header, add `export AGY_CLI_HIDE_LOGO=1` and `export AGY_CLI_HIDE_ACCOUNT_INFO=1` to your shell profile. Leave `verbosity` at its default: `high` shows every tool call and thought in full.
 - `proceed-in-sandbox` runs, without asking, every command that stays inside agy's sandbox, and asks only when a command tries to leave it. The default, `request-review`, stops before every file write.
 - A `command(<prefix>)` rule allows every command that starts with that prefix: `command(git)` also allows `git push`. Keep the list to the tools you would approve anyway. Never use `command(*)`, and do not use `"always-proceed"` or `--dangerously-skip-permissions` outside a throwaway machine. Unattended coordinator runs have their own opt-in (*Unattended agy runs started by a coordinator* above).
+- `command(scripts/ateam)` is for a repository that [pins a release](#pinning-a-release-per-repository) behind a committed `scripts/ateam` wrapper (`"ateam_command": "scripts/ateam"`); an agent that writes `./scripts/ateam` needs `command(./scripts/ateam)` as well. Leave it out elsewhere.
 - `read_file(<absolute path>)` takes an absolute path, not `~`. Allowing `~/.config/gh` may let `gh` read its config inside the sandbox; this is unverified, and `hc`'s socket stays blocked (#539).
-- A `command(<prefix>)` rule matches one command, not a chain: `cd <dir> && ateam state sync`, a pipe, a redirect or a `$(...)` substitution still asks every time. Run each `ateam`, `gh` and `hc` command on its own, use `ateam -C <dir> …` in place of `cd <dir> &&`, and prefer the `ateam_state` MCP actions (`sync`, `next`, `queue_check`), which agy runs without asking (#642).
+- A `command(<prefix>)` rule matches one command, not a chain: `cd <dir> && ateam state sync`, a pipe, a redirect, a `$(...)` substitution, a `$VAR` or a `<<EOF` heredoc still asks every time. Run each `ateam`, `gh` and `hc` command on its own, use `ateam -C <dir> …` in place of `cd <dir> &&`, and prefer the `ateam_state` MCP actions (`sync`, `next`, `queue_check`), which agy runs without asking (#642); under Enjoy that tool is absent ([host guide](hosts.md#optional-review-launch-hosts)). For `gh pr comment` and `gh pr edit`, write the body to a file and pass `--body-file <file>`, and keep `ateam state handoff` flags to single-line literal text (#719).
 - Adding the repository to `trustedWorkspaces` answers the trust question for the root. Each new worktree may still ask once.
 - The sandbox also blocks running binaries from outside the standard system paths, such as `ateam` in `~/go/bin` and `hc` in `~/.local/bin`. agy's own system prompt tells it to try every command in the sandbox first "unless mentioned otherwise", so each of those commands fails once before agy retries it with `BypassSandbox: true`. A personal rules file, `~/.gemini/GEMINI.md`, can mention otherwise, and with an allow rule for the command the retry no longer stops to ask. For example:
 

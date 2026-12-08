@@ -37,7 +37,6 @@ func TestEmbeddedTemplatesShip(t *testing.T) {
 		".agents/skills/coordinate/SKILL.md",
 		".agents/skills/design/SKILL.md",
 		".agents/skills/handoff/SKILL.md",
-		".agents/skills/handoff/t3-card.html",
 		".agents/skills/pickup/SKILL.md",
 		".agents/skills/prepare/SKILL.md",
 		".agents/skills/review-pr/SKILL.md",

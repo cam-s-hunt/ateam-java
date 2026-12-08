@@ -345,11 +345,15 @@ The reviewer contract SHALL define the findings that block approval, SHALL let i
 - **THEN** the text asks the reviewer to review `<record>..<head>` without asking it to confirm findings closed, and does not ask for the full base-to-head diff
 
 ### Requirement: Owner decision after the third rejecting review
-`ateam review request <pr>` SHALL exit 2, launching nothing and sending nothing to a reviewer session, when the last sync that read the PR's comments in full read three or more review records with `Verdict: REQUEST CHANGES` on the PR and the newest unfenced `review-rounds-continue: <n>` comment line does not name that count. Its stderr SHALL name the line to post and list each rejecting round's reviewed sha and reviewer run.
+`ateam review request <pr>` SHALL exit 2, launching nothing and sending nothing to a reviewer session, when the last sync that read the PR's comments in full read three or more review records with `Verdict: REQUEST CHANGES` on the PR and the newest unfenced `review-rounds-continue: <n>` comment line does not name that count. Its stderr SHALL name the line to post, offer an outside design read by an architect run, and list each rejecting round's reviewed sha and reviewer run.
 
 #### Scenario: Third rejection stops the next round
 - **WHEN** the cache holds three `REQUEST CHANGES` records for the PR and no continue line
 - **THEN** the command exits 2, runs no command, prints no tool text, and stderr names `review-rounds-continue: 3`
+
+#### Scenario: Third rejection offers an outside design read
+- **WHEN** the cache holds three `REQUEST CHANGES` records for the PR and no continue line
+- **THEN** stderr names an outside design read by an architect run before the continue line
 
 #### Scenario: Two rejections pass
 - **WHEN** the cache holds two `REQUEST CHANGES` records
@@ -547,7 +551,7 @@ Every `ateam review notify` command that `ateam review request` hands a reviewer
 
 #### Scenario: Shipped manifests
 
-- **WHEN** `.agents/hosts/enjoy.toml`, `.agents/hosts/herdr.toml`, `.agents/hosts/herdr-cli.toml`, or `.agents/hosts/t3code.toml` expands `[launch] tool`
+- **WHEN** `.agents/hosts/enjoy.toml`, `.agents/hosts/herdr.toml`, or `.agents/hosts/herdr-cli.toml` expands `[launch] tool`
 - **THEN** the text holds the expanded `{notify}` and no bare `ateam review notify`
 - **AND** herdr's finish line passes the reviewer's hc terminal name, `review-pr-<pr>-` followed by the launch's unix seconds, as `--from`
 - **AND** herdr's launch is one `hc run --bg` call that carries the prompt and wraps the agent CLI in `env ATEAM_ROLE=review`, and its notify command is `hc send {return_to}`
@@ -637,3 +641,22 @@ After a `REQUEST CHANGES` record and before the next round, the developer contra
 #### Scenario: Sibling path missed by the note
 - **WHEN** a later-round reviewer finds the invariant of a prior finding broken on a path the author's note did not list
 - **THEN** the reviewer contract treats that prior finding as still open rather than as a new finding
+
+### Requirement: Antigravity names read as gemini
+
+ATeam SHALL read `agy` and `antigravity`, in any case, as the review name `gemini` wherever it reads a review agent name: an `agent:model:effort` run argument, an `implemented-by:` or `reviewed-by:` line, and a review record. Policy keys and effort bands SHALL stay `gemini`, and everything ATeam prints SHALL name `gemini`. Any other name SHALL still be refused.
+
+#### Scenario: Run argument alias
+
+- **WHEN** a run is given as `agy:gemini-4-neon:xhigh` or `antigravity:gemini-4-neon:xhigh`
+- **THEN** it parses to the same run as `gemini:gemini-4-neon:xhigh`, ranks the same by tier and band, and counts as the same agent under `cross_provider`
+
+#### Scenario: Record line alias
+
+- **WHEN** a pull request's `reviewed-by:` line or review record names `agy (...)` or `antigravity (...)`
+- **THEN** the merge check reaches the same result it reaches for the same line naming `gemini (...)`
+
+#### Scenario: Unknown name refused
+
+- **WHEN** a run is given as `agyx:gemini-4-neon:xhigh` or a `reviewed-by:` line names an agent other than claude, codex, gemini or an alias
+- **THEN** it is refused as today

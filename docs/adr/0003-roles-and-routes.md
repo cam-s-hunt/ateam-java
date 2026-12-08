@@ -1,6 +1,6 @@
 # ADR 0003: Role catalog and default routes
 
-- **Status:** Accepted (owner, 2026-10-27); amended 2026-11-26 to add the `coordinator` row (#417) and the hold-my-beer judge (#424); amended 2026-11-28 to record the judge's developer-question and status-label rulings (#432, #443) and the contracts `ateam init` ships; amended 2026-12-06 to move the `developer`, `coordinator` and `judge` default band from `high` to `mid` (#625, owner practice of `medium` effort; ruled under hold-my-beer on PR #660)
+- **Status:** Accepted (owner, 2026-10-27); amended 2026-11-26 to add the `coordinator` row (#417) and the hold-my-beer judge (#424); amended 2026-11-28 to record the judge's developer-question and status-label rulings (#432, #443) and the contracts `ateam init` ships; amended 2026-12-06 to move the `developer`, `coordinator` and `judge` default band from `high` to `mid` (#625, owner practice of `medium` effort; ruled under hold-my-beer on PR #660); amended 2026-12-07 to let the coordinator start an architect for a round-limit read after a third rejected review (#639; ruled under hold-my-beer on PR #716)
 - **Date:** 2026-10-27
 - **Deciders:** repository owner
 - **Builds on:** [ADR 0001](0001-review-gate-scope.md) (routes are attestations), [ADR 0002](0002-model-tiers-and-effort-bands.md) (tiers, bands, the not-weaker rule)
@@ -22,7 +22,7 @@ This repository documents two roles as contracts, developer and reviewer (`.agen
 
 | Role | Contract | May write | Never |
 | --- | --- | --- | --- |
-| `architect` | `.agents/contracts/architect.md` | The change's `design.md` and the premises in its `tasks.md` | Implement, rule, or edit any other file |
+| `architect` | `.agents/contracts/architect.md` | The change's `design.md` and the premises in its `tasks.md`; after a third rejected review, a `## Round-limit read` section in `design.md` the coordinator starts it for (#639) | Implement, rule, write a review record, or edit any other file |
 | `developer` | `.agents/contracts/developer.md` | The complete change: code, callers, tests, fixtures, OpenSpec task evidence; on the owner's yes naming its PR and head, the `gate-change-approved` comment and label (#453) | Review its own work, or lower its model to make review possible |
 | `reviewer` | `.agents/contracts/reviewer.md` | One review record comment on the pull request | Edit the deliverable it grades |
 | `coordinator` | `.agents/contracts/coordinator.md` | Its handoff, PR comments relaying review results or the owner's batched questions, and a PR body's `owner-prompts:` line | Implement, review, rule, fill `Approved-by:`, apply `gate-change-approved`, change labels or milestones, or release |

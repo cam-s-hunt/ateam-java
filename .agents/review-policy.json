@@ -12,5 +12,6 @@
   },
   "cross_provider": true,
   "review_launch": "agent",
-  "hold_my_beer": true
+  "hold_my_beer": true,
+  "judge_gate_proposals": true
 }

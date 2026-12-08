@@ -53,18 +53,16 @@ func execLaunch(ctx context.Context, argv []string) error {
 var hostName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
 
 // detectHost names the host ateam runs in: ATEAM_HOST first, so a wrong guess
-// is one variable away, then the T3 Code, herdr CLI, herdr app (hc) and Enjoy
-// markers, else cli. The herdr CLI comes before the app: herdr 0.9.5 keeps the
+// is one variable away, then the herdr CLI, herdr app (hc) and Enjoy markers,
+// else cli. The herdr CLI comes before the app: herdr 0.9.5 keeps the
 // outer HC_* in its panes, so a pane inside an hc terminal carries both, and the
-// pane is where the agent sits (#558). return_to is the T3 Code thread, the
-// herdr pane or the hc terminal; Enjoy puts no conversation id in the
+// pane is where the agent sits (#558). return_to is the herdr pane or the hc
+// terminal; Enjoy puts no conversation id in the
 // environment, so its agent passes --return-to.
 func detectHost(getenv func(string) string) (host, returnTo string) {
 	switch {
 	case getenv("ATEAM_HOST") != "":
 		host = getenv("ATEAM_HOST")
-	case getenv("T3CODE_THREAD_ID") != "":
-		host = "t3code"
 	case getenv("HERDR_ENV") == "1" && getenv("HERDR_PANE_ID") != "":
 		host = "herdr-cli"
 	case getenv("HC_TERMINAL_ID") != "":
@@ -75,8 +73,6 @@ func detectHost(getenv func(string) string) (host, returnTo string) {
 		host = "cli"
 	}
 	switch host {
-	case "t3code":
-		returnTo = getenv("T3CODE_THREAD_ID")
 	case "herdr-cli":
 		returnTo = getenv("HERDR_PANE_ID")
 	case "herdr":
@@ -401,7 +397,8 @@ func cachedCard(root, forge string, pr int) *state.BoardCard {
 }
 
 // roundsStop says why another review round waits for the owner, or returns "": the last sync read three or more
-// REQUEST CHANGES records on the PR and no review-rounds-continue: line naming that count (#411). It reads the cache,
+// REQUEST CHANGES records on the PR and no review-rounds-continue: line naming that count (#411), offering an outside
+// design read by an architect run before the continue line (#639). It reads the cache,
 // so a round requested before the sync that reads the third record still runs; the coordinator's own stop covers it.
 func roundsStop(c *state.BoardCard) string {
 	if c == nil || len(c.Rejections) < 3 || c.RoundsContinue == len(c.Rejections) {
@@ -409,8 +406,10 @@ func roundsStop(c *state.BoardCard) string {
 	}
 	n := len(c.Rejections)
 	var b strings.Builder
-	fmt.Fprintf(&b, "PR #%d has %d REQUEST CHANGES records, so the next review round waits for the owner's decision; to allow one more round, the owner, or a judge the coordinator started, posts this line in a PR comment:\n%s %d\n",
-		c.Number, n, state.RoundsContinuePrefix, n)
+	fmt.Fprintf(&b, "PR #%d has %d REQUEST CHANGES records, so the next review round waits for the owner's decision.\n", c.Number, n)
+	b.WriteString("When the findings share one mechanism, pick an outside design read first: the coordinator starts a read-only architect run on a different model (.agents/contracts/architect.md) that answers in the change's design.md, and the revised design is approved before code resumes.\n")
+	fmt.Fprintf(&b, "To allow one more round, the owner, or a judge the coordinator started, posts this line in a PR comment:\n%s %d\n",
+		state.RoundsContinuePrefix, n)
 	for i, r := range c.Rejections {
 		who := cmp.Or(r.Agent, "unnamed agent")
 		if r.Model != "" {

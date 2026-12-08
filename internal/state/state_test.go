@@ -2043,7 +2043,7 @@ func TestPickupShowsHandoffsRecordedInsideWorktrees(t *testing.T) {
 
 // spec: openspec/specs/harness/spec.md#Requirement: Prune finished worktrees the caller owns
 func TestPickupNamesOwnerOfHostCreatedBranch(t *testing.T) {
-	// #296: T3 Code creates t3/<topic> branches, which carry no agent. The worktree's handoff
+	// #296: a branch made by hand or by a host, such as feature/<topic>, carries no agent. The worktree's handoff
 	// names the owner first, then its writer lease, else the line says the owner is unknown.
 	handoff := func(dir, agent, branch string) {
 		wt := defaultState()
@@ -2063,9 +2063,9 @@ func TestPickupNamesOwnerOfHostCreatedBranch(t *testing.T) {
 		}
 	}
 	byHandoff, byLease, both, neither, prefixed := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
-	handoff(byHandoff, "codex", "t3/handoff")
+	handoff(byHandoff, "codex", "feature/handoff")
 	lease(byLease, "gemini")
-	handoff(both, "codex", "t3/both")
+	handoff(both, "codex", "feature/both")
 	lease(both, "gemini")
 	lease(prefixed, "codex")
 
@@ -2073,18 +2073,18 @@ func TestPickupNamesOwnerOfHostCreatedBranch(t *testing.T) {
 	st.Git.Branch, st.Git.HeadSHA = "main", "1111111"
 	st.Git.Worktrees = []Worktree{
 		{Path: t.TempDir(), Branch: "main", Head: "1111111"},
-		{Path: byHandoff, Branch: "t3/handoff", Head: "aaaaaaa"},
-		{Path: byLease, Branch: "t3/lease", Head: "bbbbbbb"},
-		{Path: both, Branch: "t3/both", Head: "ccccccc"},
-		{Path: neither, Branch: "t3/neither", Head: "ddddddd"},
+		{Path: byHandoff, Branch: "feature/handoff", Head: "aaaaaaa"},
+		{Path: byLease, Branch: "feature/lease", Head: "bbbbbbb"},
+		{Path: both, Branch: "feature/both", Head: "ccccccc"},
+		{Path: neither, Branch: "feature/neither", Head: "ddddddd"},
 		{Path: prefixed, Branch: "claude/x", Head: "eeeeeee"},
 	}
 	summary := BuildPickupSummary(st)
 	for prefix, want := range map[string]string{
-		"  - t3/handoff (": ", owner codex)",
-		"  - t3/lease (":   ", owner gemini)",
-		"  - t3/both (":    ", owner codex)",
-		"  - t3/neither (": ", owner unknown)",
+		"  - feature/handoff (": ", owner codex)",
+		"  - feature/lease (":   ", owner gemini)",
+		"  - feature/both (":    ", owner codex)",
+		"  - feature/neither (": ", owner unknown)",
 	} {
 		if line := lineWithPrefixIn(summary, prefix); !strings.HasSuffix(line, want) {
 			t.Errorf("line %q: want suffix %q\n%s", line, want, summary)
@@ -2101,18 +2101,18 @@ func TestPickupNamesOwnerOfHostCreatedBranch(t *testing.T) {
 	shared := t.TempDir()
 	at := func(h int) time.Time { return time.Date(2026, 11, 6, h, 0, 0, 0, time.UTC) }
 	wtState := defaultState()
-	wtState.Git.Branch = "t3/shared"
-	wtState.SetHandoff(Handoff{Goal: "g", Agent: "claude", Branch: "t3/shared", UpdatedAt: at(12)})
+	wtState.Git.Branch = "feature/shared"
+	wtState.SetHandoff(Handoff{Goal: "g", Agent: "claude", Branch: "feature/shared", UpdatedAt: at(12)})
 	if err := Save(shared, wtState); err != nil {
 		t.Fatal(err)
 	}
 	dup := defaultState()
 	dup.Git.Branch, dup.Git.HeadSHA = "main", "1111111"
 	dup.Handoffs = map[string]*Handoff{
-		HandoffSlotKey("claude", "t3/shared"): {Goal: "g", Agent: "claude", Branch: "t3/shared", UpdatedAt: at(10)},
-		HandoffSlotKey("codex", "t3/shared"):  {Goal: "g", Agent: "codex", Branch: "t3/shared", UpdatedAt: at(11)},
+		HandoffSlotKey("claude", "feature/shared"): {Goal: "g", Agent: "claude", Branch: "feature/shared", UpdatedAt: at(10)},
+		HandoffSlotKey("codex", "feature/shared"):  {Goal: "g", Agent: "codex", Branch: "feature/shared", UpdatedAt: at(11)},
 	}
-	dup.Git.Worktrees = []Worktree{{Path: shared, Branch: "t3/shared", Head: "aaaaaaa"}}
+	dup.Git.Worktrees = []Worktree{{Path: shared, Branch: "feature/shared", Head: "aaaaaaa"}}
 	if got := worktreeHostOwner(dup, dup.Git.Worktrees[0]); got != "owner claude" {
 		t.Errorf("newest handoff is the worktree's claude slot: got %q", got)
 	}
