@@ -60,6 +60,7 @@ func TestInitShipsCoordinatorAsCanonical(t *testing.T) {
 }
 
 // spec: harness / Judge approvals under the hold-my-beer opt-in
+// spec: harness / Judge approval of gate-file proposals under a second opt-in
 func TestInitShipsJudgeContract(t *testing.T) {
 	dir := t.TempDir()
 	if _, err := InitRepo(context.Background(), dir, Options{}); err != nil {
@@ -104,14 +105,14 @@ func TestInitShipsJudgeContract(t *testing.T) {
 			"When earlier rulings on the same change argued a mechanism's details, first ask whether that mechanism needs to exist.",
 			"With the mode `off`, rule on correctness only.",
 			// judge-gate-proposal-608 D2.
-			"Answer \"cannot decide\" too when the change's `tasks.md` names a path `scripts/gate-files.sh` matches: a gate-file change's proposal is the owner's.",
+			"Answer \"cannot decide\" too when the change's `tasks.md` names a path `scripts/gate-files.sh` matches, unless the default branch's `.agents/review-policy.json` sets both `\"hold_my_beer\": true` and `\"judge_gate_proposals\": true`: read both as `ateam review compare` reads the policy, from `origin/<default>`, never your worktree's copy, and when either is false or absent there, answer \"cannot decide\" whatever your worktree's copy sets. Without both a gate-file change's proposal is the owner's; with both, the `gate-change-approved` at the pull request's live head still is.",
 		},
 		".agents/contracts/coordinator.md": {
-			"A change touching a gate file and a release still stop for the owner: a gate-file change stops only its unit, for the owner's proposal approval and later the `gate-change-approved` its developer run posts on the owner's yes, while you keep routing the other units.",
+			"A change touching a gate file and a release still stop for the owner: a gate-file change stops only its unit, for the owner's proposal approval, unless the setting below lets a judge give it, and later the `gate-change-approved` its developer run posts on the owner's yes, while you keep routing the other units.",
 			"an issue labelled `status:needs-decision`, and an issue labelled `status:blocked` that `ateam state queue-check` reports with every `Depends on:` issue closed.",
 			"Any other `status:blocked` issue stays an owner gate and does not end the run.",
 			// judge-gate-proposal-608 D2.
-			"Start no judge for a proposal whose developer handoff names a gate file the change will touch, or does not say whether it will.",
+			"Start no judge for a proposal whose developer handoff names a gate file the change will touch, or does not say whether it will, unless the default branch's `.agents/review-policy.json`, read from `origin/<default>` and never a checkout's copy, sets both `\"hold_my_beer\": true` and `\"judge_gate_proposals\": true`; that opt-in never covers the `gate-change-approved` at the live head, which stays the owner's.",
 			"run `ateam review compare --implementer <agent:model:effort>` for each run it rules on with `--reviewer <the judge run>`",
 			"End the run and hand back to the owner when a judge answers \"cannot decide\", `main` CI goes red, or the milestone you started on is finished.",
 		},
@@ -150,12 +151,25 @@ func TestInitShipsRoundsContinueRule(t *testing.T) {
 	if _, err := InitRepo(context.Background(), dir, Options{}); err != nil {
 		t.Fatalf("InitRepo: %v", err)
 	}
-	// Literals from the approved proposal's D2: who writes the continue line, and who never does.
+	// Literals from the approved proposal's D2: who writes the continue line, and who never does; and #639's outside
+	// design read, offered first and run by an architect that writes no record.
 	for rel, want := range map[string][]string{
-		".agents/contracts/coordinator.md": {"review records, `Approved-by:` or a `review-rounds-continue:` line;"},
-		".agents/contracts/judge.md":       {"end that comment with the line `review-rounds-continue: <n>` outside code fences"},
+		".agents/contracts/coordinator.md": {
+			"review records, `Approved-by:` or a `review-rounds-continue:` line;",
+			"offer three options, the first listed first: an outside design read, one more round",
+		},
+		".agents/contracts/judge.md": {
+			"end that comment with the line `review-rounds-continue: <n>` outside code fences",
+			"rule an outside design read instead: say so on a line starting `Ruling: outside design read`",
+		},
+		".agents/contracts/architect.md": {
+			"## Round-limit read",
+			"You are not a reviewer: write no `reviewed-by:` or `Verdict:` line",
+			"do the open findings share a mechanism; is that mechanism needed; and what is the simplest design that is never worse than the base branch",
+		},
 		".agents/skills/coordinate/SKILL.md": {
 			"`ateam review request` refuses the next round until the owner posts a `review-rounds-continue: <n>` line naming that count",
+			"offering an outside design read first, one more round second and follow-up issues third",
 			"never post the line yourself",
 			"which the judge's `review-rounds-continue: <n>` line allows",
 		},
@@ -194,7 +208,7 @@ func TestInitShipsReviewOnGreenChecks(t *testing.T) {
 		},
 		".agents/skills/coordinate/SKILL.md": {
 			"When a developer hands off at ready-for-review, first read the required checks at the PR head (`gh pr checks <pr> --required`, which exits 8 while a check is pending, not failed;",
-			"has not reported yet (the command lists only checks that have reported), message the developer run with that check and its state instead of requesting review. Otherwise run `ateam review request --return-to <your id> <pr>`",
+			"has not reported yet (the command lists only checks that have reported), message the developer run with that check and its state instead of requesting review. Otherwise, once Host Capacity admits a reviewer (a retained reviewer's `--reviewer-session` round needs no new slot), run `ateam review request --return-to <your id> <pr>`",
 		},
 	} {
 		data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel)))
@@ -600,5 +614,66 @@ func TestInitShipsNamedMilestoneRoute(t *testing.T) {
 	}
 	if v := CheckParity(dir); len(v) != 0 {
 		t.Fatalf("parity violations: %v", v)
+	}
+}
+
+// spec: harness / Coordinator host capacity
+func TestInitShipsHostCapacityCheck(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := InitRepo(context.Background(), dir, Options{}); err != nil {
+		t.Fatalf("InitRepo: %v", err)
+	}
+	// Literals from the judge-approved proposal host-capacity-656 (D1 to D5):
+	// one snapshot, validated per-machine limits, helpers closed first, a slot
+	// kept for a judge or reviewer, a REQUEST CHANGES reviewer kept for the
+	// same-session round, held launches named, and the all-developers-waiting
+	// capacity deadlock named instead of retried.
+	for rel, want := range map[string][]string{
+		".agents/skills/coordinate/SKILL.md": {
+			"use it only when it is digits only and at least 1; otherwise use its default.",
+			"Sessions: `ATEAM_MAX_SESSIONS`, else the core count `getconf _NPROCESSORS_ONLN` prints.",
+			"Reviewers: `ATEAM_MAX_REVIEWERS`, else that core count divided by 4, rounded down, at least 1.",
+			"Free-disk floor in GiB: `ATEAM_MIN_FREE_GIB`, else 10, a starting heuristic, not a measured safe margin.",
+			"run `hc ls --json` once per check and keep only entries whose `parent` is you",
+			// Review round 1: hc 0.1.23's JSON has no labels, so classify by name.
+			"tell them apart by `name`, since its JSON carries no labels: developers start `dev-`, judges `judge-`, architects `arch-` and reviewers `review-pr-`",
+			"`df -Pk <repository root>`",
+			"Close a reviewer under the same three conditions only once it is no longer needed: its latest record approves, its PR is closed or merged, or it declined further rounds.",
+			"Keep a reviewer whose `Verdict: REQUEST CHANGES` round awaits fixes: it counts toward both caps, and the next round goes to it through the `--reviewer-session` line (step 3), which starts no new session.",
+			"Close a developer run only once you have read its `closed` handoff, its wake-up has arrived and its `status` is `done`; never close any other developer run.",
+			"On `closed`, run `ateam state sync`, count the unit done and close its terminal as Host Capacity step 3 says;",
+			"First start the judges, architects and reviewers that units already started wait on",
+			"Then start a developer only while live sessions plus one are under the session cap, so one slot stays free for a judge or reviewer.",
+			"A run you cannot start now is held, never dropped, and you never stop a running session to make room.",
+			"because every live session is a developer waiting on a judge, a reviewer or the owner, or a session cap below 2",
+			"stop retrying that launch until the owner answers or a session ends.",
+			"For the issue `next` names, once Host Capacity admits a developer, start",
+			"once Host Capacity admits a reviewer (a retained reviewer's `--reviewer-session` round needs no new slot), run `ateam review request",
+			"once Host Capacity admits it, start the judge",
+			"every held launch with the limit it met, and any capacity deadlock with the actions that clear it.",
+		},
+		".agents/contracts/coordinator.md": {
+			"Before every launch, run the skill's Host Capacity check",
+			"never stop a running session or close a developer run before its `closed` handoff.",
+		},
+	} {
+		data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range want {
+			if !strings.Contains(string(data), s) {
+				t.Errorf("shipped %s lacks %q", rel, s)
+			}
+		}
+	}
+	// The JSON hc ls prints carries no labels, so a snapshot classified by
+	// role label counts nothing (review round 1 on PR #711).
+	skill, err := os.ReadFile(filepath.Join(dir, ".agents", "skills", "coordinate", "SKILL.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(skill), "developers carry the label `role=developer`") {
+		t.Error("shipped coordinate skill still classifies the hc ls --json snapshot by role label")
 	}
 }

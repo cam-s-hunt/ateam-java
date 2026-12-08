@@ -14,10 +14,26 @@ var bandNames = []string{"low", "mid", "high"}
 // ParseRunSpec reads an agent:model:effort run as named on a PR line. Effort may be empty.
 func ParseRunSpec(s string) (Run, error) {
 	parts := strings.SplitN(s, ":", 3)
+	if strings.EqualFold(parts[0], "agy") || strings.EqualFold(parts[0], "antigravity") {
+		parts[0] = "gemini"
+	}
 	if len(parts) != 3 || !supportedProvider(parts[0]) || strings.TrimSpace(parts[1]) == "" || strings.Contains(parts[2], ":") {
-		return Run{}, fmt.Errorf("run %q must be claude:, codex: or gemini: then model:effort, with no colon in the effort", s)
+		return Run{}, fmt.Errorf("run %q must be claude:, codex: or gemini: (agy: and antigravity: read as gemini:) then model:effort, with no colon in the effort", s)
 	}
 	return Run{Provider: parts[0], Model: strings.TrimSpace(parts[1]), Effort: strings.TrimSpace(parts[2])}, nil
+}
+
+// reviewName lower-cases an agent name read from review text and reads the
+// Antigravity client names agy and antigravity as gemini, the model family the
+// policy ranks (#703).
+// shortcut: one host, one alias; move to a host-to-provider table if a second host needs one.
+func reviewName(name string) string {
+	switch n := strings.ToLower(name); n {
+	case "agy", "antigravity":
+		return "gemini"
+	default:
+		return n
+	}
 }
 
 // Compare applies ADR 0002 rule 2: the reviewer passes when it is not weaker than

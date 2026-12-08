@@ -17,7 +17,6 @@ import "embed"
 //go:embed .agents/skills/coordinate/SKILL.md
 //go:embed .agents/skills/design/SKILL.md
 //go:embed .agents/skills/handoff/SKILL.md
-//go:embed .agents/skills/handoff/t3-card.html
 //go:embed .agents/skills/pickup/SKILL.md
 //go:embed .agents/skills/prepare/SKILL.md
 //go:embed .agents/skills/review-pr/SKILL.md

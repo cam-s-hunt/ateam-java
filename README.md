@@ -63,7 +63,9 @@ Put `./bin/ateam` on the `PATH` of your agents, for example `ln -sf "$PWD/bin/at
 
 ### Hosts
 
-ATeam needs only one agent CLI (Claude Code, Codex CLI, Gemini CLI or Antigravity) with `ateam` on its `PATH`. A plain terminal session works: hooks, the MCP server, the skills, state sync, OpenSpec checks and the merge gate do not depend on a host. Enjoy, herdr and T3 Code are optional. They only automate messages between sessions: starting a reviewer or developer run, and returning `ateam review notify` and `/coordinate` wake-ups. In a terminal, ateam prints those prompts and messages, and you pass them between sessions by hand ([review launch hosts](docs/hosts.md#optional-review-launch-hosts)).
+ATeam needs only one agent CLI (Claude Code, Codex CLI, Gemini CLI or Antigravity) with `ateam` on its `PATH`. A plain terminal session works: hooks, the MCP server, the skills, state sync, OpenSpec checks and the merge gate do not depend on a host. Enjoy and herdr are optional. They only automate messages between sessions: starting a reviewer or developer run, and returning `ateam review notify` and `/coordinate` wake-ups. In a terminal, ateam prints those prompts and messages, and you pass them between sessions by hand ([review launch hosts](docs/hosts.md#optional-review-launch-hosts)).
+
+How well each host is exercised (run daily, or supported) is in the [host support levels](docs/hosts.md#support-levels).
 
 ## Quick start
 
@@ -121,7 +123,7 @@ Run these in the repository you want agents to work in. A repository that alread
 | Read | When |
 | --- | --- |
 | [docs/adoption.md](docs/adoption.md) | Before initializing another repository: language boundaries, Rust, command dependencies, pinning, team settings, the merge gate |
-| [docs/hosts.md](docs/hosts.md) | Running under the herdr app or CLI, T3 Code or Enjoy, and review launch manifests |
+| [docs/hosts.md](docs/hosts.md) | Running under the herdr app or CLI or Enjoy, and review launch manifests |
 | [docs/brownfield.md](docs/brownfield.md) | The repository already has `AGENTS.md`, `CLAUDE.md`, hooks, or a `Taskfile.yml` |
 | [docs/daily-use.md](docs/daily-use.md) | Day to day: planning tracks, claim, handoff, review, merge, `/coordinate` |
 | [docs/hook-flow.md](docs/hook-flow.md) | What each lifecycle hook reads, writes, and returns |

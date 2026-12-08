@@ -58,7 +58,9 @@ func TestDetectHost(t *testing.T) {
 		host, returnTo string
 	}{
 		{"none", nil, "cli", ""},
-		{"t3code", map[string]string{"T3CODE_THREAD_ID": "th-1", "HC_TERMINAL_ID": "t2", "ENJOY_MCP_ENDPOINT": "http://x"}, "t3code", "th-1"},
+		// T3 Code support was removed (#575): its thread id no longer names a host.
+		{"t3-thread-alone", map[string]string{"T3CODE_THREAD_ID": "th-1"}, "cli", ""},
+		{"t3-thread-in-hc", map[string]string{"T3CODE_THREAD_ID": "th-1", "HC_TERMINAL_ID": "t2"}, "herdr", "t2"},
 		{"herdr", map[string]string{"HC_TERMINAL_ID": "t2", "ENJOY_MCP_ENDPOINT": "http://x"}, "herdr", "t2"},
 		// The herdr CLI's pane selects herdr-cli, ahead of an outer hc terminal its panes inherit (#558).
 		{"herdr-cli", map[string]string{"HERDR_ENV": "1", "HERDR_PANE_ID": "p-2", "ENJOY_MCP_ENDPOINT": "http://x"}, "herdr-cli", "p-2"},
@@ -66,11 +68,10 @@ func TestDetectHost(t *testing.T) {
 		{"herdr-env-without-pane", map[string]string{"HERDR_ENV": "1"}, "cli", ""},
 		{"herdr-env-without-pane-in-hc", map[string]string{"HERDR_ENV": "1", "HC_TERMINAL_ID": "t2"}, "herdr", "t2"},
 		{"herdr-pane-without-env", map[string]string{"HERDR_PANE_ID": "p-2"}, "cli", ""},
-		{"t3code-over-herdr-cli", map[string]string{"T3CODE_THREAD_ID": "th-1", "HERDR_ENV": "1", "HERDR_PANE_ID": "p-2"}, "t3code", "th-1"},
 		{"override-over-herdr-cli", map[string]string{"ATEAM_HOST": "herdr", "HERDR_ENV": "1", "HERDR_PANE_ID": "p-2", "HC_TERMINAL_ID": "t2"}, "herdr", "t2"},
 		{"enjoy", map[string]string{"ENJOY_MCP_ENDPOINT": "http://x"}, "enjoy", ""},
-		{"override-wins", map[string]string{"ATEAM_HOST": "herdr", "T3CODE_THREAD_ID": "th-1", "HC_TERMINAL_ID": "t2"}, "herdr", "t2"},
-		{"override-unknown", map[string]string{"ATEAM_HOST": "zed", "T3CODE_THREAD_ID": "th-1"}, "zed", ""},
+		{"override-wins", map[string]string{"ATEAM_HOST": "enjoy", "HC_TERMINAL_ID": "t2"}, "enjoy", ""},
+		{"override-unknown", map[string]string{"ATEAM_HOST": "zed", "HC_TERMINAL_ID": "t2"}, "zed", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			host, rt := detectHost(envOf(tc.env))
@@ -137,7 +138,7 @@ func TestLoadHostManifest(t *testing.T) {
 		"effort":    "low",
 		"return_to": "conv-1",
 	}
-	for _, host := range []string{"enjoy", "t3code", "herdr", "herdr-cli"} {
+	for _, host := range []string{"enjoy", "herdr", "herdr-cli"} {
 		t.Run("shipped-"+host, func(t *testing.T) {
 			shipped, err := loadHostManifest(repoRoot, host)
 			if err != nil || shipped == nil || shipped.Launch.Tool == "" {
@@ -517,11 +518,9 @@ func TestReviewNotifyNeedsReturnTo(t *testing.T) {
 	root := t.TempDir()
 	writeLaunchFile(t, root, "record.md", "reviewed-by: codex (gpt-6-astra, xhigh)\nReviewed at "+sha+"\nVerdict: APPROVE\n")
 	writeLaunchFile(t, root, ".agents/hosts/herdr.toml", "[notify]\ncommand = [\"hc\", \"send\", \"{return_to}\"]\n")
-	writeLaunchFile(t, root, ".agents/hosts/t3code.toml", "[notify]\ncommand = [\"t3\", \"thread\", \"send\", \"{return_to}\"]\n")
 	writeLaunchFile(t, root, ".agents/hosts/mcphost.toml", "[notify]\ntool = \"call queue_message for {return_to}\"\n")
 	record := filepath.Join(root, "record.md")
 	herdr := map[string]string{"HC_TERMINAL_ID": "reviewer-pane"}
-	t3 := map[string]string{"T3CODE_THREAD_ID": "thr-9"}
 	for _, tc := range []struct {
 		name   string
 		args   []string
@@ -531,11 +530,10 @@ func TestReviewNotifyNeedsReturnTo(t *testing.T) {
 	}{
 		// The issue's reproduction: the environment names the reviewer, never the implementer.
 		{"herdr-no-flag", []string{"--record", record}, herdr, 2, "needs --return-to"},
-		{"t3-no-flag", []string{"--record", record}, t3, 2, "needs --return-to"},
 		{"herdr-decline-no-flag", []string{"--decline"}, herdr, 2, "needs --return-to"},
 		{"tool-host-no-flag", []string{"--record", record}, map[string]string{"ATEAM_HOST": "mcphost"}, 2, "needs --return-to"},
 		{"herdr-own-pane", []string{"--record", record, "--return-to", "reviewer-pane"}, herdr, 2, "own session"},
-		{"t3-decline-own-thread", []string{"--decline", "--return-to", "thr-9"}, t3, 2, "own session"},
+		{"herdr-decline-own-pane", []string{"--decline", "--return-to", "reviewer-pane"}, herdr, 2, "own session"},
 		{"from-equals-target", []string{"--record", record, "--from", "conv-7", "--return-to", "conv-7"}, map[string]string{"ATEAM_HOST": "mcphost"}, 2, "own session"},
 		{"herdr-implementer", []string{"--record", record, "--return-to", "impl-1"}, herdr, 0, ""},
 	} {
@@ -797,7 +795,7 @@ func TestReviewerNotifyCommand(t *testing.T) {
 			t.Fatalf("exit %d, stdout %q, calls %q, stderr %q; want 2 naming .agents/ateam.json and ateam_command, nothing printed or run", code, out.String(), rec.calls, stderr)
 		}
 	})
-	for _, host := range []string{"enjoy", "t3code", "herdr", "herdr-cli"} {
+	for _, host := range []string{"enjoy", "herdr", "herdr-cli"} {
 		t.Run("shipped-"+host, func(t *testing.T) {
 			shipped, err := loadHostManifest(filepath.Join("..", ".."), host)
 			if err != nil || shipped == nil {
@@ -988,6 +986,10 @@ func TestReviewRequestRoundsStop(t *testing.T) {
 			}
 			if !strings.Contains(stderr, "\n"+tc.stopLine+"\n") || !strings.Contains(stderr, prHead) {
 				t.Fatalf("stderr %q; want the line %q on its own and the head", stderr, tc.stopLine)
+			}
+			read := strings.Index(stderr, "outside design read")
+			if read < 0 || read > strings.Index(stderr, tc.stopLine) || !strings.Contains(stderr, "architect run") {
+				t.Fatalf("stderr %q; want an outside design read by an architect run offered before %q (#639)", stderr, tc.stopLine)
 			}
 			for _, sha := range shas[:tc.rejections] {
 				if !strings.Contains(stderr, "at "+sha+" by codex (gpt-6-astra, xhigh) https://forge.test/pr/42#"+sha) {

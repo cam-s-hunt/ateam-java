@@ -43,6 +43,10 @@ type Policy struct {
 	// approval (#424); absent means false. It lives here because turning it on
 	// moves owner decisions to an agent, so it is a gate-file change.
 	HoldMyBeer bool `json:"hold_my_beer,omitempty"`
+	// JudgeGateProposals lets that judge also approve the proposal of a change whose
+	// tasks.md names a gate file (#702); absent means false, and it is inert unless
+	// HoldMyBeer is on. The final gate-change-approved stays the owner's either way.
+	JudgeGateProposals bool `json:"judge_gate_proposals,omitempty"`
 }
 
 // Review launch modes for ateam review request.

@@ -17,7 +17,6 @@ var (
 	// reviewerContractBody is the reviewer contract without its default record
 	// section; review_record: aip appends reviewerRecordAIP to it instead.
 	reviewerContractBody = strings.TrimSuffix(reviewerContract, reviewerRecordPRComment)
-	t3CardHTML           = embedded(t3CardPath)
 )
 
 // embedded returns a file the root package embeds. The go:embed directives

@@ -3656,7 +3656,7 @@ func (st *State) worktreeReviewSuffix(wt Worktree) string {
 }
 
 // worktreeHostOwner names who works in a worktree whose branch carries no agent prefix, as on a
-// branch a host created (T3 Code's t3/<topic>, #296): the newest handoff for the branch, else the
+// branch made by hand or by a host (#296): the newest handoff for the branch, else the
 // worktree's writer lease, else "owner unknown". It returns "" for a prefixed, default, or detached branch.
 func worktreeHostOwner(st *State, wt Worktree) string {
 	branch := strings.TrimSpace(wt.Branch)
