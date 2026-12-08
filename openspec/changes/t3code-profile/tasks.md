@@ -12,7 +12,7 @@
 - [x] 2.4 D1 init gates (`applyT3Profile` in `internal/bootstrap/profiles.go`, called from both `templateFiles` paths): without the profile, omit the card, strip each card paragraph, the T3 Claim sentence (`t3ClaimClause`) and the T3 clauses in the coordinate and review-pr skills (`t3SkillClauses`). Accept: `TestT3ProfileGatesInitOutput` (default and AIP record modes scanned for any T3 text; profile on writes card, paragraphs and Claim sentence); `ateam mutate` with the gate forced off: `detection`.
 - [x] 2.5 D1/D3 detection (`cmd/ateam/reviewlaunch.go`, `detectHost(getenv, t3)`, `t3ProfileOn(root)` at both callers): read `T3CODE_THREAD_ID` only with the profile; `ATEAM_HOST` still wins. Accept: `TestDetectHost` rows `t3code-profile-off`, `t3code-profile-off-alone`, `t3code-override-profile-off`; `ateam mutate` with the profile check removed: `detection`. `TestReviewNotifyNeedsReturnTo` writes the profile for its T3 rows.
 - [x] 2.6 This repository: `.agents/ateam.json` with `"profiles": ["t3code"]`; `docs/adoption.md` settings table and `docs/hosts.md` opt-in paragraph. Accept: `ateam doctor --check` 0 violations here.
-- [ ] 2.7 `task verify`, `ateam doctor --check`.
+- [x] 2.7 `task verify`, `ateam doctor --check`. Done at 4eb838d: `task verify` exit 0; doctor 0 violations (warnings: stale local binary and MCP process, build provenance).
 
 ## 3. Close
 
