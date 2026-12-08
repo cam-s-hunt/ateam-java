@@ -28,7 +28,12 @@
 - [x] 3.3 D6: follow the skill in a scratch node outside this repository on JDK 17: simulated driver, `./gradlew build` green, cited tests, `ateam test-spec` green there, a PIT run with its mapped verdicts. Record commands, JDK version, exit codes and test counts here.
   - Evidence (2026-12-07, OpenJDK 17.0.21.1, Gradle 8.10.2 wrapper, osh-core v2.0.5 `15feef0`, node template `f8f2085`, scratch node outside the repository, simulated `simtemp` driver written by a fresh agent from the skills alone):
     - `./gradlew build > build.log 2>&1` exit 0; `simtemp` 13 tests, 0 failed. Every `simtemp` test carries `// spec:`.
-    - `ateam test-spec --base HEAD` exit 0. Full `ateam test-spec` exit 1 on the 4 uncited template-driver tests: the skills now say to remove or replace the template module.
+    - First run: `ateam test-spec --base HEAD` exit 0, but the full `ateam test-spec` exited 1 on the 4 uncited template-driver tests. The skills now say to remove or replace the template module.
+    - Rerun after review finding 4 (scratch node snapshot `6d01107`, ateam built from `f652c59`, OpenJDK 17.0.21.1, `include/osh-core` at `v2.0.5`):
+      - Removed `sensors/sensorhub-driver-template` and pointed the root `build.gradle` and `tools/sensorhub-test` lines at `:sensorhub-driver-simtemp`, as `osh-node` §6 says.
+      - `./gradlew clean build` exit 0. The `simtemp` test task ran: 13 tests, 0 failures. The zip has no template jar.
+      - Full `ateam test-spec` exit 0 ("all discovered supported tests have valid citations").
+      - With the `Taskfile.yml` from `osh-node` §6 added, `task verify` exits 0: submodule init, pin check, build, `ateam state spec-check`, `ateam test-spec`, and `ateam doctor --check` with `passed: true` and no violations.
     - `./gradlew :sensorhub-driver-simtemp:pitest`: 32 mutants from `mutations.xml`: 21 KILLED (detection), 5 SURVIVED/NO_COVERAGE (survivor), 6 TIMED_OUT (inconclusive), 0 NON_VIABLE.
     - Node run: log line `Module 'Sim Temp' [...] started`, empty error grep; Connected Systems API returned the system, the datastream "Sim Temp - Air Temperature", the latest observation, and 200 for all 5 listed formats. Clean stop.
     - Ten skill defects found by the run were fixed in the following commit: `UID` read-only in bash/zsh, `pkill -f` killing its own shell, template-module removal, node `Taskfile.yml`, inline PIT snippet and `mutations.xml` counting, spec file skeleton, one module path form, `systemUIDs: []` keeps no history, and `curl -s` in the start-wait loop.
