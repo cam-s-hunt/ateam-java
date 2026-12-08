@@ -115,9 +115,11 @@ func Check(ctx context.Context, root, base string) ([]Diagnostic, error) {
 			return nil, err
 		}
 	}
-	var declarations []declaration
-	var jsFiles []string
-	submodules := Submodules(root)
+	var (
+		declarations []declaration
+		jsFiles      []string
+		submodules   = Submodules(root)
+	)
 	err = filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
