@@ -632,7 +632,7 @@ func inspectSkills(root string) (out, adopter, aliases []string) {
 	adopter, aliases = []string{}, []string{}
 	strict := map[string]bool{} // skills whose SKILL.md carries canonical checks
 	isCanonical := map[string]bool{}
-	for _, s := range canonicalSkills {
+	for _, s := range expectedSkills(root) {
 		isCanonical[s] = true
 	}
 	// alias records an adapter for name whose links resolve into another skill, and returns the skill
@@ -649,7 +649,7 @@ func inspectSkills(root string) (out, adopter, aliases []string) {
 		return skill
 	}
 
-	for _, name := range canonicalSkills {
+	for _, name := range expectedSkills(root) {
 		// The generic file and each adapter's target carry the canonical checks; the Claude and Gemini
 		// adapters may resolve to different skills, and then every target is checked.
 		var targets []string

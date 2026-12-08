@@ -16,6 +16,10 @@ import (
 // merge gate live in .agents/review-policy.json or gate-protected workflow env instead.
 const SettingsPath = ".agents/ateam.json"
 
+// KnownProfiles are the opt-in skill sets a team can name in profiles; ateam init writes each one's skills and
+// ateam doctor checks them (#1). osh is OpenSensorHub driver and node work.
+var KnownProfiles = map[string]bool{"osh": true}
+
 // maxSettingsBytes caps the file so a stray large commit cannot stall a hook.
 const maxSettingsBytes = 64 << 10
 
@@ -37,6 +41,7 @@ type Settings struct {
 	AteamVersion   string         `json:"ateam_version,omitempty"`
 	AteamCommand   string         `json:"ateam_command,omitempty"`
 	Queue          *QueueSettings `json:"queue,omitempty"`
+	Profiles       []string       `json:"profiles,omitempty"`
 }
 
 // QueueSettings tunes the queue checks (#416); only Q5's threshold is a setting.
@@ -121,6 +126,16 @@ func parseSettings(data []byte) (Settings, error) {
 	}
 	if s.Queue != nil && s.Queue.MaxMilestoneIssues <= 0 {
 		return Settings{}, fmt.Errorf("queue.max_milestone_issues must be a positive integer, got %d", s.Queue.MaxMilestoneIssues)
+	}
+	profileSeen := map[string]bool{}
+	for _, p := range s.Profiles {
+		if !KnownProfiles[p] {
+			return Settings{}, fmt.Errorf("profiles: unknown profile %q (known: osh)", p)
+		}
+		if profileSeen[p] {
+			return Settings{}, fmt.Errorf("profiles: %q is listed twice", p)
+		}
+		profileSeen[p] = true
 	}
 	if s.Forges != nil && len(s.Forges) == 0 {
 		return Settings{}, fmt.Errorf("forges is an empty list; omit the key to auto-detect the forge")

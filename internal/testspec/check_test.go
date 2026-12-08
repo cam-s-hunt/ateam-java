@@ -202,6 +202,42 @@ func TestTargetSkippedOnlyAsCargoOutput(t *testing.T) {
 	}
 }
 
+// Code the repository does not own is not discovered: submodule checkouts listed in .gitmodules, Gradle build
+// output beside a Gradle script, the .gradle cache, and Maven target beside pom.xml. Look-alikes stay walked: a
+// build directory with no Gradle script beside it, and a directory .gitmodules does not list.
+// spec: openspec/specs/test-attribution/spec.md#Requirement: Deterministic discovery and verification
+func TestSubmodulesAndBuildOutputSkipped(t *testing.T) {
+	root := fixture(t, "package p\n", "### Requirement: Works\n")
+	uncited := "package p\nfunc TestT(t *testing.T) {}\n"
+	writeTree(t, root, map[string]string{
+		".gitmodules": "\uFEFF[submodule \"include/osh-core\"]\n\tpath = include/osh-core\n\turl = https://example.invalid/osh-core.git\n[submodule \"q\"]\n\tpath = \"quoted/lib\"\n" +
+			"[Submodule \"vendor\"]\n\tPath = vendor-src # upstream\n[submodule \"stale\"]\n\tpath = stale-src\n\tpath\n",
+		"include/osh-core/core_test.go": uncited,
+		"vendor-src/v_test.go":          uncited,
+		"stale-src/s_test.go":           uncited,
+		"include/other/other_test.go":   uncited,
+		"quoted/lib/lib_test.go":        uncited,
+		"groovy/build.gradle":           "",
+		"groovy/build/gen_test.go":      uncited,
+		"kts/settings.gradle.kts":       "",
+		"kts/build/gen_test.go":         uncited,
+		"app/.gradle/cache_test.go":     uncited,
+		"mvn/pom.xml":                   "<project/>\n",
+		"mvn/target/gen_test.go":        uncited,
+		"plain/build/build_test.go":     uncited,
+	})
+	ds, err := Check(context.Background(), root, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "include/other/other_test.go:2: TestT: missing spec citation\n" +
+		"plain/build/build_test.go:2: TestT: missing spec citation\n" +
+		"stale-src/s_test.go:2: TestT: missing spec citation\n"
+	if got := Format(ds); got != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
+	}
+}
+
 // spec: openspec/specs/test-attribution/spec.md#Requirement: Safe requirement resolution
 func FuzzRequirementResolution(f *testing.F) {
 	for _, s := range []string{"Works", "Boundary # with spaces", "", "\n", "é"} {

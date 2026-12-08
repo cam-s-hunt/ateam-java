@@ -84,6 +84,7 @@ func templateFiles(root string) (map[string]string, error) {
 				files[rel] = r.Replace(files[rel])
 			}
 		}
+		addProfileFiles(files, settings.Profiles)
 		return files, nil
 	}
 	for rel, swaps := range map[string][]string{
@@ -96,6 +97,7 @@ func templateFiles(root string) (map[string]string, error) {
 	}
 	files[".agents/contracts/reviewer.md"] = reviewerContractFor(record)
 	files[".agents/skills/review-pr/SKILL.md"] = reviewPRSkillAIP
+	addProfileFiles(files, settings.Profiles)
 	return files, nil
 }
 
