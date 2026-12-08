@@ -1,6 +1,6 @@
 # Adopting ATeam in a repository
 
-ATeam is an opinionated, Go-first agent harness, with partial Rust and Java support ([Rust repositories](#rust-repositories), [Java repositories](#java-repositories)). Its portable coordination mechanisms can be useful in other projects, but it does not provide a validated end-to-end workflow for every language. Choose its workflow intentionally: the generated instructions favor Ponytail’s smallest-complete-change discipline, OpenSpec, worktrees, issue-linked draft PRs, and explicit handoffs.
+ATeam is an opinionated, Go-first agent harness, with partial Rust and Java support ([Rust repositories](#rust-repositories), [Java repositories](#java-repositories)) and partial JavaScript, TypeScript and Svelte support ([JavaScript, TypeScript and Svelte repositories](#javascript-typescript-and-svelte-repositories)). Its portable coordination mechanisms can be useful in other projects, but it does not provide a validated end-to-end workflow for every language. Choose its workflow intentionally: the generated instructions favor Ponytail’s smallest-complete-change discipline, OpenSpec, worktrees, issue-linked draft PRs, and explicit handoffs.
 
 See [bringing ateam into an existing repository](brownfield.md) for a worked path through `init` and `doctor`, and [how the harness runs](hook-flow.md) for the hook lifecycle and which workflow rules rely on agent cooperation.
 
@@ -13,20 +13,20 @@ See [bringing ateam into an existing repository](brownfield.md) for a worked pat
 5. Run `ateam doctor --check`, inspect `ateam task list`, and execute the project checks. Separately verify that your installed agent versions actually load the intended instructions, hooks, and MCP settings. A parity pass is not an integration certification.
 6. Use pickup and handoff for continuity. Handoff can post to the open PR; use `--no-post` for a local-only checkpoint.
 
-For non-Go mutation evidence, the shared protocol describes a manual backup/checksum approach, and Rust adopters run `cargo-mutants` ([Rust repositories](#rust-repositories)). That is a workflow responsibility, not a built-in equivalent of `ateam mutate` for another language.
+For non-Go mutation evidence, the shared protocol describes a manual backup/checksum approach, written out for JavaScript, TypeScript and Svelte in [their section](#javascript-typescript-and-svelte-repositories), and Rust adopters run `cargo-mutants` ([Rust repositories](#rust-repositories)). That is a workflow responsibility, not a built-in equivalent of `ateam mutate` for another language.
 
 ## Feature and language boundaries
 
-ATeam is an opinionated harness primarily grounded in Go development. Initialization uses the same templates for all project languages; it does not detect language support or create a Taskfile. Review and adapt these instructions before adoption. ateam mutate checks only non-test .go source (Rust adopters use cargo-mutants and Java adopters use PIT; see [Rust repositories](#rust-repositories) and [Java repositories](#java-repositories)); verification targets belong to the adopting project. Shortcut scanning covers only .go, .ts, .js, .svelte, .sh, .yml, .yaml, .rs, .py, and .java files (excluding Go tests, .test.ts files, target, .venv, and `__pycache__` directories, Gradle and Maven build output, and submodule checkouts; Dockerfile and .toml are not scanned). Other languages are not validated as complete workflows. Ponytail modes change injected guidance, not model settings or guaranteed compliance. Use across the repositories that adopt it, not a built-in measurement, is the evidence for what works.
+ATeam is an opinionated harness primarily grounded in Go development. Initialization uses the same templates for all project languages; it does not detect language support or create a Taskfile. Review and adapt these instructions before adoption. ateam mutate checks only non-test .go source (Rust adopters use cargo-mutants; see [Rust repositories](#rust-repositories); Java adopters use PIT; see [Java repositories](#java-repositories); JavaScript, TypeScript and Svelte adopters use a copy-and-checksum recipe; see [JavaScript, TypeScript and Svelte repositories](#javascript-typescript-and-svelte-repositories)); verification targets belong to the adopting project. Shortcut scanning covers only .go, .ts, .js, .svelte, .sh, .yml, .yaml, .rs, .py, and .java files (excluding Go tests, .test.ts files, target, .venv, and `__pycache__` directories, Gradle and Maven build output, and submodule checkouts; Dockerfile and .toml are not scanned). Other languages are not validated as complete workflows. Ponytail modes change injected guidance, not model settings or guaranteed compliance. Use across the repositories that adopt it, not a built-in measurement, is the evidence for what works.
 
 | Feature | Current behavior |
 | --- | --- |
 | `ateam init` | Writes the same templates regardless of language across Claude Code, Codex CLI, Gemini CLI, and Antigravity (`agy` via `.agents/hooks.json` and `.agents/plugins/ateam/`), including ~500k token context/auto-compaction defaults where supported (`.claude/settings.json`, `.codex/config.toml`, `.gemini/settings.json`). Without `--force`, leaves existing role contracts under `.agents/contracts/` in place; [link them to the base contracts](brownfield.md#existing-specialist-contracts). Does not inspect manifests to select a toolchain, create a Taskfile, install tools, or migrate existing configuration. Existing client configuration is always preserved, including with `--force`; that flag replaces generated documents and adapters, first copying each file that differs from its template to `<name>.ateam-backup-<YYYYMMDD-HHMMSS>`; missing files are added and ignore entries are appended. |
 | Hooks, modes, pickup/handoff, forge state, board | Operate on repository/session metadata rather than a language compiler. This is architectural portability, not evidence of complete support for every project or agent version. |
 | OpenSpec tracks (`spec-queue`, `spec-check`) | Language-independent workflow files under `openspec/`. Non-trivial changes declare `quick` (`proposal.md` + `tasks.md`, no `design.md`) or `design` (adds `design.md` via `/design` and `.agents/contracts/architect.md` when a Requirement, cross-capability change, adopter surface, boot/durability path, or gate file is in scope), gated on `Approved-by: <name> (<YYYY-MM-DD>) sha256:<12 hex>` in `proposal.md` (bound to the digest of `proposal.md`, `design.md` and the change's `specs/*/spec.md` deltas; `spec-check` fails once it is stale) and Task 1's `Hold: OPEN-Q proposal awaits owner approval`. `ateam state spec-check` enforces task-scoped `Hold:` placement in Go, warns without failing past 60 lines (`proposal.md`) or 120 lines (`design.md`), and runs `openspec validate --all --strict --no-interactive` when `node_modules/.bin/openspec` or `openspec` on `PATH` exists (printing a skip notice otherwise). `ateam init` writes `openspec/config.yaml` as `schema: spec-driven` plus the `rules: design:` that `.agents/skills/design/SKILL.md` also carries, so `openspec instructions design` shows them; an existing `openspec/config.yaml` is left untouched. Triggers are reviewed by humans/agents, not diff-parsed, and `ateam review gate` prints a non-blocking note when a code PR's OpenSpec change lacks `Approved-by:`. |
-| `ateam test-spec` | Validates attached `// spec:` references on Go Test/Fuzz/executable Example, Vitest, and Rust (`#[test]`-style attribute) declarations against exact OpenSpec requirement headings. This is syntactic attribution, not semantic coverage. A brownfield repository starts with `--base <ref>`, which gates only tests changed since `<ref>` ([brownfield guide](brownfield.md#5-gate-new-tests-first)). Other test frameworks/languages need project-owned enforcement; initialization does not create a Taskfile gate. See [the protocol](../.agents/protocol.md#test-to-spec-attribution). |
+| `ateam test-spec` | Validates attached `// spec:` references on Go Test/Fuzz/executable Example, Vitest, Playwright, and Rust (`#[test]`-style attribute) declarations against exact OpenSpec requirement headings. This is syntactic attribution, not semantic coverage. A brownfield repository starts with `--base <ref>`, which gates only tests changed since `<ref>` ([brownfield guide](brownfield.md#5-gate-new-tests-first)). Other test frameworks/languages need project-owned enforcement; initialization does not create a Taskfile gate. See [the protocol](../.agents/protocol.md#test-to-spec-attribution). |
 | `ateam review` | Optional project-approved model comparisons and independent review evidence. Requires explicit policy. `setup`, `route`, `check` and `compare` launch no models; `ateam review request` starts a reviewer only under `review_launch: agent` with a host manifest ([review launch hosts](hosts.md#optional-review-launch-hosts)). Enforces no runtime sandbox and installs no branch protection. See [model review](model-review.md). |
-| `ateam mutate` | Requires a non-test `.go` target, an external mutant copy, and a working Go test environment. Rejects other source extensions before starting tests. Rust adopters run `cargo-mutants` ([Rust repositories](#rust-repositories)) and Java adopters run PIT ([Java repositories](#java-repositories)) instead; there is no Python or JavaScript recipe. |
+| `ateam mutate` | Requires a non-test `.go` target, an external mutant copy, and a working Go test environment. Rejects other source extensions before starting tests. Rust adopters run `cargo-mutants` instead ([Rust repositories](#rust-repositories)); Java adopters run PIT ([Java repositories](#java-repositories)); JavaScript, TypeScript and Svelte adopters follow the copy-and-checksum recipe ([JavaScript, TypeScript and Svelte repositories](#javascript-typescript-and-svelte-repositories)); there is no Python recipe. |
 | `ateam state debt` | Scans only `.go`, `.ts`, `.js`, `.svelte`, `.sh`, `.yml`, `.yaml`, `.rs`, `.py`, `.java`. Skips `_test.go` and `.test.ts`, plus any directory with one of these names at any depth: `.git`, `.ateam`, `.agents`, `.claude`, `.codex`, `.gemini`, `.worktrees`, `.enjoy-logs`, `.svelte-kit`, `node_modules`, `dist`, `coverage`, `playwright-report`, `test-results`, `openspec`, `testdata`, `target`, `.venv`, and `__pycache__`; a `build` directory beside a Gradle build or settings script, any `.gradle` directory, and each path the root `.gitmodules` lists are skipped too; `vendor`, `build`, `bin`, `docs`, and `benchmarks` are skipped only at the repository root, so `internal/build/` and a Rust `src/bin/` are scanned. Lines of any length are read. Extensionless `Dockerfile` and `.toml` (`Cargo.toml`) are not scanned by decision (#383): keep build-file shortcuts in a scanned script or source file. JSX and TSX files are skipped, not diagnosed as unsupported. |
 | Shortcut syntax | A line must begin with optional whitespace followed by `//`, `///`, `//!` (optionally followed by a nested `//`), `#`, or `--`, then `shortcut:`. The first comma outside `()` and `[]` separates the limit from its revisit trigger; when no comma is outside brackets (for example `a (b, c)` or an unclosed `(`), the first comma does. This is a text scan, not a language parser; trailing code comments and HTML comments are not recognized. |
 | `ateam task` / `ateam_task` | Requires a project-owned `Taskfile.yml` and the Task executable to run targets. Target discovery asks `task --list-all --json`, so Task v3 `includes:` targets are listed and accepted (#206); when the Task executable is absent or fails, it falls back to two-space-indented top-level tasks in the root `Taskfile.yml`. Missing Taskfiles or unknown targets produce errors. |
@@ -132,6 +132,96 @@ examples (Java: `./gradlew check`, `mvn verify`, PIT). Language-server and outpu
 adapters, and `ateam doctor --check` checks them. They pin `osh-core` to tag `v2.0.5` (Java 17, Gradle 8.10.2,
 JUnit 4.13).
 
+## JavaScript, TypeScript and Svelte repositories
+
+What an npm project gets, plain JavaScript, TypeScript or SvelteKit. Owner rulings are in the #349 design (D1, D2, D7, D8).
+
+**Claimed setup.** npm, npm workspaces included, on Node 22 or 24. pnpm, Yarn (any linker), Bun and Deno are not claimed: they may work, but nothing here proves them. Other Node versions are not refused; 22 and 24 are the ones run.
+
+**Works unchanged.** Hooks, MCP, modes, pickup/handoff, forge state and the merge gate, OpenSpec tracks, and `ateam doctor` read repository and session metadata. The hooks are Go and need no Node.
+
+**JS-aware.** `ateam state debt` scans `.ts`, `.js` and `.svelte` (limits in the table above). `ateam test-spec` gates Vitest tests and parses them with the project's own TypeScript, so a plain JavaScript project adds `typescript` as a dev dependency and runs `npm ci` before the check ([command dependencies](#command-dependencies)).
+
+**Adopting into an existing project.** `ateam init` writes no Taskfile and leaves `package.json`, the lockfile and your existing scripts and configuration as they are; without `--force` it also leaves existing instruction files alone, and it appends only the missing entries to `.gitignore`. Merge ateam's instructions into yours as the [brownfield guide](brownfield.md) describes, and add a `Taskfile.yml` beside your scripts rather than moving them into it.
+
+**A `task verify` that passed** in a plain JavaScript, a TypeScript and a SvelteKit project on Node 22 and 24. Each step calls a script the project already has; `--if-present` skips one it lacks:
+
+```yaml
+version: '3'
+tasks:
+  verify:
+    cmds:
+      - npm run lint --if-present
+      - npm run check --if-present   # svelte-check, or tsc --noEmit
+      - npm test
+      - npm run build --if-present
+      # - npm run test:e2e           # browser tests, if the project has them
+      - ateam state spec-check
+      - ateam test-spec
+      - ateam doctor --check
+```
+
+**Mutation evidence: copy, check, test, restore.** `ateam mutate` stays Go-only. For a `.js`, `.ts` or `.svelte` file, use the protocol's non-Go procedure, run from the package directory:
+
+1. `cp src/lib/modal.ts "${TMPDIR:-/tmp}/modal.ts.bak" && shasum -a 256 src/lib/modal.ts`
+2. Baseline: `npm run check` and `npx vitest run src/lib/modal.test.ts` both exit 0. If either fails, the outcome is `inconclusive`: do not mutate.
+3. Write the wrong behaviour into the file, one change, and state the assertion that should catch it.
+4. `npm run check`. If it fails, the outcome is `invalid`: skip step 5 and go to step 6. Vitest strips types without checking them, so a mutant that only breaks the types can still fail a test, and that failure is not a detection. A build failure is `invalid` too.
+5. `npx vitest run src/lib/modal.test.ts`. The named assertion fails: `detection`. Every test passes: `survivor`. The file fails to load or no test reaches the change: `invalid`. A timeout or an unrelated failure: `inconclusive`.
+6. Always, whatever the outcome: `cp "${TMPDIR:-/tmp}/modal.ts.bak" src/lib/modal.ts`, check that `shasum -a 256 src/lib/modal.ts` prints the step 1 value, and rerun step 2: both commands exit 0. A different checksum or a failing rerun means the file is not restored: copy the backup again before doing anything else, and report the run `inconclusive`.
+
+Never undo a mutant with `git checkout`, `git restore`, `git stash` or `git reset`. Worked runs on ATeam's own `ui/` (Node 22.23.2): `el.dataset.focusKey === key` turned to `!==` in `modal.ts` failed `focuses the keyed replacement…` (`detection`); `{:else if status === 'unavailable'}` turned to `'unconfigured'` in `ModelRoutingPanel.svelte` failed `treats absent metadata as unavailable…` through `svelte/server` rendering (`detection`); `returnFocus(opener, 42)` failed `npm run check` with "Argument of type 'number' is not assignable", so it is `invalid`, although Vitest alone failed the same test.
+
+**StrykerJS.** Teams that already run StrykerJS report its mutant states ([Stryker's definitions](https://stryker-mutator.io/docs/mutation-testing-elements/mutant-states-and-metrics/), read 2026-12-08) in ateam's vocabulary:
+
+| StrykerJS | Report as |
+| --- | --- |
+| Killed | `detection` |
+| Survived | `survivor` |
+| No coverage, Compile error, Runtime error | `invalid` |
+| Timeout | `inconclusive` (Stryker counts it as detected; ateam does not) |
+| Pending, Ignored | no outcome: the mutant was not run |
+
+Stryker lists Svelte among its supported frameworks; ateam has not run it on `.svelte` files and does not claim it.
+
+**What is proved, and how.** ATeam commits four example projects under `testdata/adoption/` (#354) and runs them in CI's `Adoption` job, which `Required` needs, on Node 22 and then 24. Each is copied to a temporary git repository with no remote and an environment holding no forge token, `GITEA_URL` or `~/.npmrc`; its `*.fixture` test files are renamed into place; then `npm ci`, `ateam init` and the project's own `task verify` (the recipe above) must pass, and three deliberate faults must each fail with their own message: a test's citation removed (`missing spec citation`), a citation to a missing Requirement (`requirement resolves 0 times`), and the covered behaviour broken (the named test fails). `CI`'s `Verify` job also runs ATeam's own board browser journeys in Chromium.
+
+| Example | Layout | What it adds | GitHub, Node 22 and 24 | Gitea, Node 22 and 24 |
+| --- | --- | --- | --- | --- |
+| `js-root` | one package at the repository root | plain JavaScript, Vitest, `typescript` only for the checker | proved: `Adoption` on every PR run, first at PR #734 | proved once, locally (below) |
+| `ts-workspace` | npm workspaces; `packages/core` uses the root's `typescript` 5, `packages/legacy` installs its own `typescript` 4 | `tsc --noEmit` per member; the run asserts `legacy` resolves its own copy | proved: `Adoption` on every PR run, first at PR #734 | proved once, locally (below) |
+| `sveltekit` | one package in `app/`, no root `package.json` | `svelte-check`, Vitest with `svelte/server`, a Playwright journey against `vite preview`; the broken behaviour is caught only by the browser | proved: `Adoption` on every PR run, first at PR #734 | proved once, locally (below) |
+| `brownfield` | an existing project with its own `AGENTS.md`, lint script, lockfile and `Taskfile.yml` | SHA-256 of those files and `package.json` match before and after `ateam init` (no `--force`); `ateam doctor --check` then names the unmerged `AGENTS.md` sections; its `verify` runs `ateam test-spec --base main`, so its old uncited test passes while the three faults on a cited test, and a new uncited test, fail | proved: `Adoption` on every PR run, first at PR #734 | proved once, locally (below) |
+
+The Gitea column was run once, not continuously: ATeam's own CI runs on GitHub. On a throwaway local Gitea 28.4.0 with act_runner v0.6.1 (job image `ghcr.io/catthehacker/ubuntu:act-24.04`, running as root), `Adoption` passed all four on Node 22.23.5 and 24.23.0 at 8d55e99, a WIP pull request skipped every job under its `(draft, skipped)` name, and the board journeys passed in `Verify`. Gitea 28.4 evaluates `join(needs.*.result, ' ')` empty, so `Required` reads each needed job by name (`verify=${{ needs.verify.result }} adoption=${{ needs.adoption.result }}`; copy that step if your workflow predates it); on the same Gitea it failed when either job failed (#735). With the runner fixes for `task verify`, where `GITHUB_API_URL` points at Gitea and the job runs as root (#736), a push run of the whole workflow at 61e6232 passed `Verify`, `Adoption` (Node 22.23.5 and 24.23.0) and `Required`. `Merge check` and `Gate files` were not run on a Gitea pull request there, so the Gitea merge gate as a whole is still unproved.
+
+Run them locally with `task adoption:check` (all four) or `task adoption:check -- sveltekit`; it needs Node, npm, Task, Git and network access for `npm ci`, and the `sveltekit` example downloads Chromium on first use. A failure prints the step and the last lines of its log and keeps the temporary repository; set `ADOPTION_KEEP_DIR` to copy it, without `node_modules`, somewhere you choose (CI uploads it as the `adoption-fixtures` artifact, and a failed board journey as `playwright-board`). The job's 30-minute timeout and Playwright's own timeouts bound a hang.
+
+**Troubleshooting.**
+
+- `typescript is not installed for <file>: run npm ci in <dir>`: `ateam test-spec` parses tests with the project's own TypeScript; install in the folder it names.
+- Chromium fails to start on Linux with a missing shared library: run `npx playwright install --with-deps chromium`, which installs its system packages (root or sudo needed).
+- Yarn Plug'n'Play has no `node_modules`, so the checker cannot find TypeScript; it is not claimed.
+
+**Not claimed.** pnpm, Yarn, Bun and Deno; Node versions other than 22 and 24; Firefox and WebKit; Playwright component testing; StrykerJS on `.svelte` files.
+
+## ateam and skill packs
+
+A skill pack describes how one agent works on a task: the skills, prompts and checklists it loads and follows. ateam ships skills too (`.agents/skills/`), but its other layer enforces what holds in the repository whichever agent ran. The difference shows in one question: what happens when the agent ignores the rule?
+
+| Rule | When the agent ignores it, with instructions alone | When the agent ignores it, in an ateam repository | Enforced by |
+| --- | --- | --- | --- |
+| Run the project's checks | The change can merge unchecked | The pull request cannot merge until `Required` passes | `task verify` in a CI job that the `main` ruleset (GitHub) or branch protection (Gitea) requires |
+| Get an independent review | Self-review, or none, can pass | A code pull request cannot merge: `Merge check` stays absent or fails without `implemented-by:`, `reviewed-by:` and an approving record from a reviewer not weaker by model tier, then effort band, current under the forge's freshness rules (on GitHub, only documents-only commits and `main` merges touching none of the pull request's code files may follow it; on Gitea, no commit). A documents-only pull request passes without a record ([protocol § 4](../.agents/protocol.md#4-configured-model-routing--independent-review), [reviewer contract § Record](../.agents/contracts/reviewer.md#record)) | `ateam review gate` ([the merge gate](#the-merge-gate-on-github-and-gitea)) as a required check |
+| Keep the approved proposal current | The proposal can change after approval | `Approved-by:` no longer matches the digest, so the check fails | `ateam state spec-check` in `task verify` |
+| Cite a spec from every test | Tests can drift from the specs | A missing, malformed or dangling citation fails | `ateam test-spec` in `task verify` |
+| Keep every agent's setup in step | One agent's adapters or hooks drift | `ateam doctor --check` fails | `ateam doctor --check` in a required CI job |
+| Ask the owner before changing a gate file | The gate can be weakened in the same pull request | `Gate files` fails until the owner's approval names the head | `scripts/gate-files.sh` as a required check; ateam's own, not installed by `ateam init` |
+
+Some rules stay instructions in ateam too: the decision ladder, a read-only reviewer, and working in your own worktree. Hooks inject the ladder and pickup state at session start but never block a tool ([how the harness runs](hook-flow.md#automatic-work-versus-explicit-work)); review, and the host's permissions ([what the host governs](#what-the-host-governs)), are the control there.
+
+The two compose. A skill pack can be used inside an ateam repository: `ateam doctor` lists its skills as `adopter_skills` beside the canonical ones, and the hooks, `task verify` and the merge check still apply to whatever it produces. The checks hold only once they are wired: `ateam init` installs no CI workflow or ruleset, so until your CI runs `task verify` and `ateam review gate` as required checks, ateam is instructions too.
+
 ## What the host governs
 
 ATeam does not govern what data leaves the machine, who can see the result, which tools a session may run, or what a session may spend. The host runtime (Claude Code, Codex CLI, Gemini CLI, Antigravity, or a wrapper such as Enjoy, herdr or T3 Code) owns these, and ateam cannot see the host's settings. Decide each one before work starts:
@@ -167,7 +257,7 @@ A single compiled executable does not mean every command works without external 
 | Run hooks | The `ateam` executable the hook command names (a bare `ateam`, as `init` writes it, resolves on the agent's PATH), readable repository files, and writable local state for events that save it. No subprocesses or network calls in the hook handler. |
 | Inspect live Git/worktree state | Git and a repository. Some hook paths read Git metadata directly; full reconciliation invokes Git. |
 | Execute project tasks | Task plus the tools used by those tasks. Go is not required merely because a project task runs a Python or JavaScript test command. |
-| Test-to-spec attribution | Go and Rust scanning use the compiled binary (Rust needs no toolchain; macro-generated, `rstest` and `test_case` tests are unsupported); Vitest scanning also needs Node and TypeScript at the target repository’s `ui/node_modules/typescript`. Supported test filenames and wrapper limitations are in the protocol. |
+| Test-to-spec attribution | Go and Rust scanning use the compiled binary (Rust needs no toolchain; macro-generated, `rstest` and `test_case` tests are unsupported); Vitest and Playwright scanning also needs Node and TypeScript in `node_modules/typescript` at or above each test file's directory, within the repository (npm only is claimed). Supported test filenames, the one-hop fixtures rule and wrapper limitations are in [the test attribution reference](test-attribution.md). |
 | Go mutation checks | Go toolchain and a usable build cache. `ateam mutate` spawns `go test`; offline means no model API calls, not that a toolchain can be absent. |
 | Forge state/issue operations | Network access and suitable authentication; GitHub state operations use `gh`, while Gitea state operations use its REST API v1 with `GITEA_TOKEN`. Local-only work does not require forge access. |
 | Review setup / route | Local files and the compiled binary; no network or model launch. The owner supplies approved model identities and comparisons. |
@@ -218,7 +308,7 @@ CI sets neither role variable, so both gates run on the job token. A role token 
 
 ## The merge gate on GitHub and Gitea
 
-Call the released binary from your own CI or `task verify`; do not copy ateam's workflows or `Taskfile.yml`. `ateam review gate [PR]` exits 0 on pass, 1 on a failed rule, and 2 when a read was unavailable (`scripts/merge-check.sh` is only a wrapper around it). It checks that main requires a status check with the up-to-date rule, that a non-draft code PR carries `implemented-by:` and `reviewed-by:` with a record at its head, and that no `class:flake` issue is open.
+Call the released binary from your own CI or `task verify`; do not copy ateam's workflows or `Taskfile.yml`. `ateam review gate [PR]` exits 0 on pass, 1 on a failed rule, and 2 when a read was unavailable (`scripts/merge-check.sh` is only a wrapper around it). It checks that main requires a status check with the up-to-date rule, that a non-draft code PR carries `implemented-by:` and `reviewed-by:` with an approving record that is current under the forge's freshness rules ([reviewer contract § Record](../.agents/contracts/reviewer.md#record)), and that no `class:flake` issue is open.
 
 | Behavior | GitHub | Gitea |
 | --- | --- | --- |

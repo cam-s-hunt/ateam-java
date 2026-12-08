@@ -42,6 +42,8 @@ task merge:check    # -- <pr-number>: check main ruleset, PR review and reviewer
 task ui:check       # Run svelte-kit sync and svelte-check
 task ui:test        # Run UI unit tests with vitest
 task ui:build       # Build static SvelteKit UI into internal/web/dist
+task ui:e2e         # Build, then run Playwright browser journeys (Chromium) against bin/ateam
+task adoption:check # -- [tree...]: build, then run the JS/TS/Svelte adoption fixtures (npm ci, Chromium)
 task build          # Build static UI + single ./bin/ateam binary
 task verify         # Run all Definition of Done gates on a clean tree
 ```

@@ -68,10 +68,87 @@ jobs:
 
       - run: task verify
 
+      # The board's browser journeys (#352) against the bin/ateam that task build made (#354).
+      # --with-deps installs Chromium's system libraries, which the runner image may lack.
+      - run: npx playwright install --with-deps chromium
+        working-directory: ui
+
+      - run: npm run test:e2e
+        working-directory: ui
+
+      # A failed journey keeps its trace and screenshot (ui/playwright.config.ts).
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-board
+          path: ui/test-results/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # The committed JS/TS/Svelte adoption fixtures (testdata/adoption/, #354) on Node 22, then 24
+  # (#349 D2). Sequential steps, not a matrix, so the job keeps one name on both forges.
+  adoption:
+    name: ${{ github.event.pull_request.draft && 'Adoption (draft, skipped)' || 'Adoption' }}
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            ui/package-lock.json
+            testdata/adoption/**/package-lock.json
+
+      # The root packages carry the OpenSpec CLI the fixtures' spec-check uses; ui/ builds bin/ateam.
+      - run: npm ci
+
+      - run: npm --prefix ui ci
+
+      - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
+        with:
+          version: 3.43.3
+
+      - run: npx playwright install --with-deps chromium
+        working-directory: ui
+
+      - run: task adoption:check
+        env:
+          ADOPTION_KEEP_DIR: adoption-keep/node-22
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+
+      # bin/ateam is already built; only the fixtures run again.
+      - run: scripts/adoption-check.sh
+        env:
+          ADOPTION_KEEP_DIR: adoption-keep/node-24
+
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: adoption-fixtures
+          path: adoption-keep/
+          if-no-files-found: ignore
+          retention-days: 7
+
   # Single required status check: anything other than success in a needed job
   # (failure, cancelled, skipped, or a job that never ran) fails the aggregate.
   # The merge check is its own workflow and required check (merge-check.yml,
   # #255), so an open flake issue or a missing review never fails Required.
+  # The step reads each needed job by name as job=result, one pair per entry in
+  # needs: Gitea 28.4 evaluates a needs.* filter empty (#735), and an empty
+  # result leaves job= and fails. TestCIWorkflowPinned fails a needed job left
+  # unread.
   # On a WIP pull request every job is skipped and renamed (Gitea sets draft from
   # the WIP: prefix). Gitea counts a skipped status as passing, and a WIP run
   # rerun after the PR is ready skips again from its saved event, so a skipped
@@ -80,17 +157,17 @@ jobs:
   # always() (#257).
   required:
     name: ${{ github.event.pull_request.draft && 'Required (draft, skipped)' || 'Required' }}
-    needs: [verify]
+    needs: [verify, adoption]
     if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - name: Require every needed job to succeed
         env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
+          RESULTS: verify=${{ needs.verify.result }} adoption=${{ needs.adoption.result }}
         run: |
           echo "needed job results: ${RESULTS:-<none>}"
           if [ -z "$RESULTS" ]; then echo "no needed jobs reported"; exit 1; fi
           for r in $RESULTS; do
-            if [ "$r" != "success" ]; then echo "required check did not succeed: $r"; exit 1; fi
+            if [ "${r#*=}" != "success" ]; then echo "required check did not succeed: $r"; exit 1; fi
           done

@@ -1,0 +1,10 @@
+import { describe, expect, it } from 'vitest';
+import { render } from 'svelte/server';
+import Counter from './Counter.svelte';
+
+describe('counter', () => {
+	// spec: openspec/specs/counter/spec.md#Requirement: Counter
+	it('renders its starting count', () => {
+		expect(render(Counter, { props: { start: 2 } }).body).toContain('Count: 2');
+	});
+});

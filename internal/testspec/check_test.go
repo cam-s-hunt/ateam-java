@@ -289,8 +289,109 @@ func TestVitestIntegration(t *testing.T) {
 	if err := os.Remove(filepath.Join(root, "ui/node_modules")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Check(context.Background(), root, ""); err == nil || !strings.Contains(err.Error(), "run npm ci in ui/") {
-		t.Fatalf("missing TypeScript installation: err %v, want one naming npm ci in ui/", err)
+	want := "scan JS/TS tests: typescript is not installed for ui/sample.test.ts: run npm ci in ."
+	if _, err := Check(context.Background(), root, ""); err == nil || err.Error() != want {
+		t.Fatalf("missing TypeScript installation: err %v, want %q", err, want)
+	}
+}
+
+// spec: openspec/specs/test-attribution/spec.md#Requirement: Deterministic discovery and verification
+func TestTypeScriptResolution(t *testing.T) {
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	modules := filepath.Clean(filepath.Join(cwd, "../../ui/node_modules"))
+	uncited := "import {test} from 'vitest';\ntest('x',()=>{});\n"
+	for _, tc := range []struct {
+		name    string
+		files   map[string]string // repository files; package.json content is irrelevant
+		modules string            // directory, relative to root, that gets a node_modules link; "" for none
+		test    string            // the uncited test file
+		want    string            // exact Format output, or the exact error when wantErr
+		wantErr bool
+	}{
+		{"root package", map[string]string{"package.json": "{}"}, ".", "src/a.test.ts",
+			"src/a.test.ts:2: x: missing spec citation\n", false},
+		{"nested ui package", map[string]string{"ui/package.json": "{}"}, "ui", "ui/src/a.test.ts",
+			"ui/src/a.test.ts:2: x: missing spec citation\n", false},
+		{"workspace, typescript at root", map[string]string{"package.json": "{}", "packages/app/package.json": "{}"}, ".", "packages/app/a.test.ts",
+			"packages/app/a.test.ts:2: x: missing spec citation\n", false},
+		{"workspace, typescript in member", map[string]string{"package.json": "{}", "packages/app/package.json": "{}"}, "packages/app", "packages/app/a.test.ts",
+			"packages/app/a.test.ts:2: x: missing spec citation\n", false},
+		{"typescript in a sibling member only", map[string]string{"package.json": "{}", "packages/app/package.json": "{}", "packages/lib/package.json": "{}"}, "packages/lib", "packages/app/src/a.test.ts",
+			"scan JS/TS tests: typescript is not installed for packages/app/src/a.test.ts: run npm ci in packages/app", true},
+		{"typescript only above the root", map[string]string{"package.json": "{}"}, "..", "a.test.ts",
+			"scan JS/TS tests: typescript is not installed for a.test.ts: run npm ci in .", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			outer, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			root := filepath.Join(outer, "repo")
+			writeFiles(t, root, map[string]string{"openspec/specs/demo/spec.md": "### Requirement: Works\n", tc.test: uncited})
+			writeFiles(t, root, tc.files)
+			if tc.modules != "" {
+				if err := os.Symlink(modules, filepath.Join(root, tc.modules, "node_modules")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ds, err := Check(context.Background(), root, "")
+			if tc.wantErr {
+				if err == nil || err.Error() != tc.want {
+					t.Fatalf("err %v, want %q", err, tc.want)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := Format(ds); got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// spec: openspec/specs/test-attribution/spec.md#Requirement: Attached test citations
+func TestModuleTestExtensions(t *testing.T) {
+	root := fixture(t, "package p\n", "### Requirement: Works\n")
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Clean(filepath.Join(cwd, "../../ui/node_modules")), filepath.Join(root, "node_modules")); err != nil {
+		t.Fatal(err)
+	}
+	uncited := "import {test} from 'vitest';\ntest('x',()=>{});\n"
+	writeFiles(t, root, map[string]string{"a.test.mts": uncited, "b.spec.cts": uncited, "c.test.mjs": uncited, "d.spec.cjs": uncited,
+		"e.test.mtsx": uncited, "f.fixture.mjs": uncited})
+	ds, err := Check(context.Background(), root, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "a.test.mts:2: x: missing spec citation\nb.spec.cts:2: x: missing spec citation\n" +
+		"c.test.mjs:2: x: missing spec citation\nd.spec.cjs:2: x: missing spec citation\n"
+	if got := Format(ds); got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+// spec: openspec/specs/test-attribution/spec.md#Requirement: Deterministic discovery and verification
+func TestMissingNode(t *testing.T) {
+	root := fixture(t, "package p\n", "### Requirement: Works\n")
+	writeFiles(t, root, map[string]string{"a.test.ts": "import {test} from 'vitest';\n"})
+	t.Setenv("PATH", t.TempDir())
+	want := "scan JS/TS tests: node is not on PATH: install Node 22 or 24 to scan JS/TS tests such as a.test.ts"
+	if _, err := Check(context.Background(), root, ""); err == nil || err.Error() != want {
+		t.Fatalf("err %v, want %q", err, want)
+	}
+	if err := os.Remove(filepath.Join(root, "a.test.ts")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Check(context.Background(), root, ""); err != nil {
+		t.Fatalf("Go-only tree without node: %v", err)
 	}
 }
 
@@ -400,5 +501,38 @@ func TestAIPSpecFileRefusals(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Fatalf("missing %q in %q", want, got)
 		}
+	}
+}
+
+// spec: openspec/specs/test-attribution/spec.md#Requirement: Attached test citations
+func TestPlaywrightFixtureModules(t *testing.T) {
+	root := fixture(t, "package p\n", "### Requirement: Works\n")
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Clean(filepath.Join(cwd, "../../ui/node_modules")), filepath.Join(root, "node_modules")); err != nil {
+		t.Fatal(err)
+	}
+	writeFiles(t, root, map[string]string{
+		"e2e/fixtures.ts": "import { test as base } from '@playwright/test';\nexport const test = base.extend({});\n",
+		"e2e/a.spec.ts":   "import { test } from './fixtures.js';\n" + citation + "test('cited', async () => {});\ntest('uncited', async () => {});\n",
+		"e2e/b.spec.ts":   "import { test } from '../../outside';\ntest('hidden', async () => {});\n",
+		// The #730 round 2 reproduction: bound titles with named callbacks, then an undecidable call.
+		"e2e/c.spec.ts": "import { test } from '@playwright/test';\nimport { isMobile, REASON } from './env';\nconst title = 'valid';\nconst handler = async () => {};\n" +
+			"test.only(title, handler);\ntest.skip(title, handler);\ntest.fixme(title, handler);\ntest.fail(title, handler);\n" +
+			"test.skip(isMobile, REASON);\n",
+	})
+	ds, err := Check(context.Background(), root, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "e2e/a.spec.ts:4: uncited: missing spec citation\n" +
+		"e2e/b.spec.ts:1: unsupported test wrapper: test from '../../outside'; import test from vitest or @playwright/test, or from a repository-relative module exporting test.extend(...)\n" +
+		"e2e/c.spec.ts:5: title: missing spec citation\ne2e/c.spec.ts:6: title: missing spec citation\n" +
+		"e2e/c.spec.ts:7: title: missing spec citation\ne2e/c.spec.ts:8: title: missing spec citation\n" +
+		"e2e/c.spec.ts:9: cannot tell whether test.skip(...) declares a test or annotates one: use a string title or a function body for a test, or a boolean or callback condition with a string reason for an annotation\n"
+	if got := Format(ds); got != want {
+		t.Fatalf("got %q, want %q", got, want)
 	}
 }

@@ -1,0 +1,16 @@
+version: '3'
+tasks:
+  verify:
+    cmds:
+      - task: app
+      - ateam state spec-check
+      - ateam test-spec
+      - ateam doctor --check
+  app:
+    dir: app
+    cmds:
+      - npm run lint --if-present
+      - npm run check --if-present
+      - npm test
+      - npm run build --if-present
+      - npm run test:e2e

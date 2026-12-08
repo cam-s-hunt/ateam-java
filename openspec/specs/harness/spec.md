@@ -616,6 +616,11 @@ The README and adoption documentation SHALL identify ATeam as an opinionated har
 - **WHEN** a reader adopts ATeam in a Gradle or Maven repository
 - **THEN** the adoption guide names what works unchanged, the Java debt-scan and test-attribution support with its undetected forms, PIT as the mutation recipe with its outcome mapping, the per-worktree submodule step, and Gradle and Maven `task verify` examples, and generated instructions label Go-only tools as examples
 
+#### Scenario: Adopting in a JavaScript, TypeScript or SvelteKit repository
+
+- **WHEN** a reader adopts ATeam in an npm project, plain JavaScript, TypeScript or SvelteKit
+- **THEN** the adoption guide names npm (workspaces included) on Node 22 and 24 as the claimed setup and pnpm, Yarn, Bun and Deno as not claimed, gives a `task verify` example whose steps call the project's own package scripts plus the `ateam` checks, says `ateam init` writes no Taskfile and adds only missing `.gitignore` entries to existing files, gives the copy-and-checksum mutation recipe in which a mutant that fails type-check or build is `invalid`, never `detection`, and a StrykerJS outcome mapping that does not claim Svelte, and generated instructions point to that section
+
 #### Scenario: Interpreting discipline claims
 
 - **WHEN** a reader evaluates Ponytail modes
@@ -704,12 +709,12 @@ CI SHALL enforce the pinned verification workflow and aggregate `Required` check
 #### Scenario: Complete workflow and merge-check contract
 
 - **WHEN** the workflow and merge check are evaluated
-- **THEN** `.github/workflows/ci.yml` SHALL trigger on `push` to `main` and `pull_request` (`opened`, `synchronize`, `reopened`, `ready_for_review`), pin every job to `ubuntu-24.04` with read-only permissions, run `Verify` (`15` minute timeout, `ateam doctor --check` and `task verify`), and gate merges on the aggregate `Required` job beside `Merge check` (`scripts/merge-check.sh`, in `.github/workflows/merge-check.yml`) (`if: always()`, reading `join(needs.*.result, ' ')`). `scripts/merge-check.sh` (`task merge:check`) SHALL verify the active `main` ruleset requiring `Required`, or each check `ATEAM_REQUIRED_CHECKS` lists (`strict_required_status_checks_policy=true`), classify a changed file (and any `previous_filename` on rename) as a document only when its path ends in `.md` (other than the instruction files the `model-review` Requirement *Review record run and the Claude review-pr adapter* names as code) or starts with `openspec/` and ends in `.md`, `.yml`, `.yaml`, or `.json`, enforce review (`implemented-by:` and `reviewed-by:` each naming one of `claude`, `codex`, `gemini`, the reviewer not weaker by tier then band through `ateam review compare`, and different agents only when the policy sets `cross_provider`) on non-draft code pull requests, and block merges while any open `class:flake` issue is not closed by the pull request.
+- **THEN** `.github/workflows/ci.yml` SHALL trigger on `push` to `main` and `pull_request` (`opened`, `synchronize`, `reopened`, `ready_for_review`), pin every job to `ubuntu-24.04` with read-only permissions, run `Verify` (`15` minute timeout, `ateam doctor --check` and `task verify`), and gate merges on the aggregate `Required` job beside `Merge check` (`scripts/merge-check.sh`, in `.github/workflows/merge-check.yml`) (`if: always()`, reading each needed job's result by name as `<job>=${{ needs.<job>.result }}`). `scripts/merge-check.sh` (`task merge:check`) SHALL verify the active `main` ruleset requiring `Required`, or each check `ATEAM_REQUIRED_CHECKS` lists (`strict_required_status_checks_policy=true`), classify a changed file (and any `previous_filename` on rename) as a document only when its path ends in `.md` (other than the instruction files the `model-review` Requirement *Review record run and the Claude review-pr adapter* names as code) or starts with `openspec/` and ends in `.md`, `.yml`, `.yaml`, or `.json`, enforce review (`implemented-by:` and `reviewed-by:` each naming one of `claude`, `codex`, `gemini`, the reviewer not weaker by tier then band through `ateam review compare`, and different agents only when the policy sets `cross_provider`) on non-draft code pull requests, and block merges while any open `class:flake` issue is not closed by the pull request.
 
 #### Scenario: Pinned CI workflow and Required aggregate
 
 - **WHEN** `.github/workflows/ci.yml` is evaluated against the merge-gate contract
-- **THEN** `pull_request` lists `opened`, `synchronize`, `reopened`, and `ready_for_review`, every job runs on `ubuntu-24.04` without write permissions, there is no `merge-check` job, `verify` runs under `if: github.event_name != 'pull_request' || !github.event.pull_request.draft`, `required` needs `verify` under `if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)` and fails unless every needed job succeeded, each of the two is named `${{ github.event.pull_request.draft && '<name> (draft, skipped)' || '<name>' }}` for its check name `Verify` or `Required`, and `concurrency.cancel-in-progress` is `${{ github.event_name == 'pull_request' && github.event.action != 'ready_for_review' }}` so the run that marking a draft ready starts never cancels the in-flight run for the same head and leaves a failed `Required` on it
+- **THEN** `pull_request` lists `opened`, `synchronize`, `reopened`, and `ready_for_review`, every job runs on `ubuntu-24.04` without write permissions, there is no `merge-check` job, `verify` runs under `if: github.event_name != 'pull_request' || !github.event.pull_request.draft`, `required` needs `verify` under `if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)` and fails unless every needed job succeeded, its step reading each job `required` needs exactly once as `<job>=${{ needs.<job>.result }}` and never through `needs.*`, which Gitea 28.4 evaluates empty (#735), so an empty result fails like any other non-`success` one, each of the two is named `${{ github.event.pull_request.draft && '<name> (draft, skipped)' || '<name>' }}` for its check name `Verify` or `Required`, and `concurrency.cancel-in-progress` is `${{ github.event_name == 'pull_request' && github.event.action != 'ready_for_review' }}` so the run that marking a draft ready starts never cancels the in-flight run for the same head and leaves a failed `Required` on it
 
 #### Scenario: Review strength and known-flake merge check
 
@@ -1476,25 +1481,6 @@ When `.codex/hooks.json` satisfies doctor's Codex hook check, `ateam doctor` SHA
 #### Scenario: Trust not checkable
 - **WHEN** the Codex config is missing or is not valid TOML, or the Codex hooks were satisfied by `~/.codex/hooks.json` or failed doctor's hook check
 - **THEN** doctor reports `codex_hook_trust: not checked: <reason>` and adds no Codex trust warning
-
-### Requirement: Reviewer checks policy key
-
-`.agents/review-policy.json` SHALL name the checks a reviewer must run and pass at the current head under `reviewer_checks`. It SHALL accept `required_checks` as a deprecated alias with the same meaning for one release, SHALL reject a policy that sets both keys, and `ateam doctor` SHALL warn when the deprecated key is present. `reviewer_checks` is unrelated to `ATEAM_REQUIRED_CHECKS`, which names the forge status contexts the merge gate requires.
-
-#### Scenario: New key and deprecated alias parse alike
-
-- **WHEN** a policy with models sets `reviewer_checks: ["task verify"]`, or instead sets only `required_checks: ["task verify"]`
-- **THEN** `ParsePolicy` returns the same `ReviewerChecks` for both, and a review record lacking reviewer-sourced passing evidence for `task verify` at the current head is rejected with `reviewer check "task verify" lacks reviewer-executed passing evidence at current head`
-
-#### Scenario: Both keys are rejected
-
-- **WHEN** a policy sets both `reviewer_checks` and `required_checks`, even when either one is an empty array
-- **THEN** `ParsePolicy` fails with an error naming both keys
-
-#### Scenario: Doctor names the replacement
-
-- **WHEN** `ateam doctor` runs in a repository whose `.agents/review-policy.json` sets `required_checks`
-- **THEN** it warns `.agents/review-policy.json: required_checks is deprecated; rename it to reviewer_checks`, and it does not warn for a policy using `reviewer_checks` or setting neither key
 
 ### Requirement: Bounded board reads
 
@@ -2450,3 +2436,35 @@ T3 Code support SHALL be enabled only when `.agents/ateam.json` names the `t3cod
 - **AND WHEN** `ATEAM_HOST=t3code` is set without the profile
 - **THEN** it selects `t3code`
 
+### Requirement: Reviewer checks policy field
+
+`.agents/review-policy.json` SHALL name the checks a reviewer must run and pass at the current head under `reviewer_checks`. The pre-v0.5.0 name `required_checks` SHALL be rejected as an unknown field. `reviewer_checks` is unrelated to `ATEAM_REQUIRED_CHECKS`, which names the forge status contexts the merge gate requires.
+
+#### Scenario: Reviewer checks are enforced
+
+- **WHEN** a policy with models sets `reviewer_checks: ["task verify"]`
+- **THEN** `ParsePolicy` returns `ReviewerChecks` `["task verify"]`, and a review record lacking reviewer-sourced passing evidence for `task verify` at the current head is rejected with `reviewer check "task verify" lacks reviewer-executed passing evidence at current head`
+
+#### Scenario: The removed name is rejected
+
+- **WHEN** a policy sets `required_checks`, alone or beside `reviewer_checks`
+- **THEN** `ParsePolicy` fails with `unknown or duplicate field "required_checks"`
+
+### Requirement: Adoption fixtures and browser checks in CI
+
+CI on both forges SHALL run the board's Playwright journeys in `Verify` and the committed adoption fixtures under `testdata/adoption/` in an `Adoption` job on Node 22 and Node 24, and `Required` SHALL need both jobs. Each fixture run SHALL use a temporary repository with no remote and no inherited forge credentials, and SHALL fail unless the fixture's own `verify` passes and each negative case fails with its expected message.
+
+#### Scenario: Fixture checks and their negative cases
+
+- **WHEN** `task adoption:check` runs a fixture tree
+- **THEN** it installs with `npm ci`, runs `ateam init` and the tree's `task verify`, and fails unless removing a test's citation and citing a missing Requirement each fail `ateam test-spec` naming the test or heading, and a broken behaviour fails the named test
+
+#### Scenario: Brownfield files survive initialization
+
+- **WHEN** `ateam init` runs without `--force` in the brownfield fixture
+- **THEN** the SHA-256 of its `AGENTS.md`, `package.json`, `package-lock.json` and scripts match their values before initialization
+
+#### Scenario: Browser and fixture failures change the required result
+
+- **WHEN** a board journey or a fixture check fails on a non-draft pull request
+- **THEN** `Verify` or `Adoption` fails, `Required` fails, and the job uploads the Playwright traces or the kept fixture tree; on a draft both jobs are skipped under `(draft, skipped)` names

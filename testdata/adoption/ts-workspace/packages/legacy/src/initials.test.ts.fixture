@@ -1,0 +1,9 @@
+import { describe, expect, it } from 'vitest';
+import { initials } from './initials';
+
+describe('initials', () => {
+  // spec: openspec/specs/slug/spec.md#Requirement: Initials
+  it('takes the first letter of each word', () => {
+    expect(initials('ada  lovelace')).toBe('AL');
+  });
+});

@@ -67,17 +67,32 @@ func deliver(t *testing.T, h http.Handler, body []byte, sig string, deliveryID s
 	return d
 }
 
-// breakStateWrites makes the state cache unwritable until the returned func repairs it.
+// breakStateWrites makes the state cache unusable until the returned func repairs it: a directory stands where
+// state.json belongs, so reading it fails and renaming a new copy onto it fails. A read-only .ateam did this before
+// #736, but root ignores file modes, so under a root CI container every write succeeded.
 func breakStateWrites(t *testing.T, dir string) func() {
 	t.Helper()
-	ateam := filepath.Join(dir, ".ateam")
-	if err := os.MkdirAll(ateam, 0o755); err != nil {
+	cache := state.CacheFilePath(dir)
+	aside := cache + ".aside"
+	moved := os.Rename(cache, aside) == nil
+	if err := os.MkdirAll(filepath.Join(cache, "blocker"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(ateam, 0o500); err != nil {
-		t.Fatal(err)
+	repaired := false
+	repair := func() {
+		if repaired {
+			return
+		}
+		repaired = true
+		if err := os.RemoveAll(cache); err != nil {
+			t.Fatal(err)
+		}
+		if moved {
+			if err := os.Rename(aside, cache); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
-	repair := func() { _ = os.Chmod(ateam, 0o755) }
 	t.Cleanup(repair)
 	return repair
 }

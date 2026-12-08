@@ -1,0 +1,7 @@
+version: '3'
+
+tasks:
+  verify:
+    desc: Fixture verify target
+    cmds:
+      - echo ok

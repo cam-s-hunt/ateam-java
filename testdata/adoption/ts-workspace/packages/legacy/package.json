@@ -1,0 +1,11 @@
+{
+  "name": "@adoption/legacy",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "typescript": "4.9.5"
+  }
+}

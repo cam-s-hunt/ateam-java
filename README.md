@@ -1,8 +1,8 @@
 # ATeam (`ateam`)
 
-**A harness for coding agents: one shared setup, durable session state, and review gates across Claude Code, Codex CLI, Gemini CLI, and Antigravity (`agy`).**
+**A harness for coding agents that still holds when an agent skips its instructions.** With its checks required on `main`, a pull request merges only once your `task verify` passes in CI, and a code pull request also needs an approving record from an independent reviewer not weaker than the implementer, current under the forge's freshness rules (a documents-only pull request needs no record; [exceptions](.agents/contracts/reviewer.md#record)). Skills say how an agent should work; these checks are what stop a merge when it does not ([ateam and skill packs](docs/adoption.md#ateam-and-skill-packs)).
 
-`ateam` is a single static Go binary with lifecycle hooks, a two-tool MCP server, and a local web board. You write your instructions, skills, and workflow rules once, then run one agent or switch between several across git worktrees without losing state, context, or test discipline. It is opinionated and Go-first, and it measures nothing itself: use across the repositories that adopt it is the evidence for what works (see [adoption boundaries](docs/adoption.md)).
+Around that gate, ateam gives Claude Code, Codex CLI, Gemini CLI, and Antigravity (`agy`) one shared setup and durable session state. `ateam` is a single static Go binary with lifecycle hooks, a two-tool MCP server, and a local web board. You write your instructions, skills, and workflow rules once, then run one agent or switch between several across git worktrees without losing state, context, or test discipline. It is opinionated and Go-first, and it measures nothing itself: use across the repositories that adopt it is the evidence for what works (see [adoption boundaries](docs/adoption.md)).
 
 ## Languages today
 
@@ -127,7 +127,7 @@ Run these in the repository you want agents to work in. A repository that alread
 | [docs/brownfield.md](docs/brownfield.md) | The repository already has `AGENTS.md`, `CLAUDE.md`, hooks, or a `Taskfile.yml` |
 | [docs/daily-use.md](docs/daily-use.md) | Day to day: planning tracks, claim, handoff, review, merge, `/coordinate` |
 | [docs/hook-flow.md](docs/hook-flow.md) | What each lifecycle hook reads, writes, and returns |
-| [docs/test-attribution.md](docs/test-attribution.md) | Citing tests for `ateam test-spec`: `// spec:` and `//aip:verifies` syntax, scanned files, Rust and Vitest rules |
+| [docs/test-attribution.md](docs/test-attribution.md) | Citing tests for `ateam test-spec`: `// spec:` and `//aip:verifies` syntax, scanned files, Rust, Vitest and Playwright rules |
 | [docs/mcp.md](docs/mcp.md) | Registering and checking the two MCP tools |
 | [docs/model-review.md](docs/model-review.md) | Model routing, review records, `design_paths`, hold-my-beer, `review_record` |
 | [docs/adr/](docs/adr/0001-review-gate-scope.md) | Why: review gate scope (0001), tiers and bands (0002), role catalog (0003) |
@@ -165,7 +165,7 @@ Writes carry `X-ATeam-Repo` to reject stale repository selections. The read-only
 | `ateam state holds\|debt\|spec-queue\|spec-check [--base REF]` | List `Hold:` items; list `// shortcut:` markers; show in-flight OpenSpec changes; validate them |
 | `ateam review setup\|route\|check\|compare\|gate [--awaiting]` | Model policy, routing, review evidence, reviewer strength, and the merge check (`task merge:check`) |
 | `ateam review request\|notify\|whole` | Start a reviewer and send its result back; record a whole-repository review as a tag |
-| `ateam test-spec [--base REF]` | Check test citations against OpenSpec requirement headings (Go, Vitest, Rust); `--base` gates only changed tests |
+| `ateam test-spec [--base REF]` | Check test citations against OpenSpec requirement headings (Go, Vitest, Playwright, Rust); `--base` gates only changed tests |
 | `ateam mutate -pkg P -test T -file F -mutant M` | Non-destructive `go test -overlay` mutation check (Go only) |
 | `ateam hook --event <event> [--agent A]` | Lifecycle hook: `session-start`, `before-prompt`, `pre-compact`, `turn-end` |
 | `ateam mcp`, `ateam serve`, `ateam task [list\|<target>]` | Two-tool stdio MCP server; local web board; list or run `Taskfile.yml` targets |
