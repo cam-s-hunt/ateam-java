@@ -217,3 +217,32 @@ func TestOSHSkillsPinVersionAndWithholdPrivateNames(t *testing.T) {
 		t.Error("osh-driver SKILL.md does not show a // spec: test citation")
 	}
 }
+
+// Generated instructions point Java adopters at a guide they can open: a bare #java-repositories anchor resolves
+// in no generated file, and upstream's adoption guide has no Java section, so the link names this fork's guide.
+// The test-attribution summary names Java among the supported languages (#11).
+// spec: harness / Accurate positioning and adoption boundaries
+func TestGeneratedJavaGuidance(t *testing.T) {
+	root := initWithProfileSettings(t, "")
+	const guide = "https://github.com/cam-s-hunt/ateam-java/blob/main/docs/adoption.md#java-repositories"
+	for _, rel := range []string{"AGENTS.md", ".agents/protocol.md"} {
+		data, err := os.ReadFile(filepath.Join(root, rel))
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := string(data)
+		if strings.Contains(strings.ReplaceAll(text, guide, ""), "#java-repositories") {
+			t.Errorf("%s has a bare #java-repositories anchor", rel)
+		}
+		if !strings.Contains(text, "Java adopters use PIT; see "+guide) {
+			t.Errorf("%s does not link Java adopters to %s", rel, guide)
+		}
+	}
+	data, err := os.ReadFile(filepath.Join(root, ".agents/protocol.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "Playwright JavaScript/TypeScript, Rust, and Java (JUnit 4 and 5)") {
+		t.Errorf(".agents/protocol.md supported-language summary omits Java")
+	}
+}
