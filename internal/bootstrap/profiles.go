@@ -104,7 +104,7 @@ var t3SkillClauses = map[string][]string{
 var t3Markers = []struct{ rel, marker, what string }{
 	{".agents/skills/pickup/SKILL.md", t3CardCondition, "the T3 card paragraph"},
 	{".agents/skills/handoff/SKILL.md", t3CardCondition, "the T3 card paragraph"},
-	{".agents/protocol.md", "never T3's worktree mode", "the Claim step's T3 sentence"},
+	{".agents/protocol.md", "T3's worktree mode", "the Claim step's T3 sentence"},
 	{".agents/skills/coordinate/SKILL.md", "`t3code` when `T3CODE_THREAD_ID` is set", "the T3 detection rule"},
 }
 
