@@ -244,7 +244,7 @@ func TestSubmodulesAndBuildOutputSkipped(t *testing.T) {
 // A .gitmodules entry is text any commit can edit, so it hides a folder only when that folder is a submodule
 // checkout (holds the .git entry git writes there and cannot commit). Wrong behavior: a listed ordinary folder, the
 // root, or a path outside the repository hides repository-owned tests.
-// spec: openspec/specs/test-attribution/spec.md#Requirement: Submodule exclusion needs a checkout
+// spec: test-attribution / Submodule exclusion needs a checkout
 func TestSubmoduleExclusionNeedsCheckout(t *testing.T) {
 	root := fixture(t, "package p\n", "### Requirement: Works\n")
 	uncited := "package p\nfunc TestT(t *testing.T) {}\n"

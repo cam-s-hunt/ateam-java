@@ -293,7 +293,7 @@ func TestReviewRequest(t *testing.T) {
 			writeLaunchFile(t, root, ".agents/hosts/fake.toml", manifest)
 			var out bytes.Buffer
 			rec := &recorder{}
-			args := append([]string{"--implementer", "claude:opus:high", "--return-to", "conv 9"}, tc.args...)
+			args := append([]string{"--implementer", "claude:opus:high", "--return-to", "conv-9"}, tc.args...)
 			if code := reviewRequest(context.Background(), root, append(args, "42"), env, &out, rec.run); code != 0 {
 				t.Fatalf("exit %d, want 0", code)
 			}
@@ -305,11 +305,11 @@ func TestReviewRequest(t *testing.T) {
 			for _, c := range spec.Eligible {
 				eligible = append(eligible, c.Agent+":"+c.Model+":"+c.Effort)
 			}
-			if spec.PR != 42 || spec.Prompt != tc.prompt || spec.Host != "fake" || spec.ReturnTo != "conv 9" || spec.Launch != tc.launch || !reflect.DeepEqual(eligible, tc.eligible) {
+			if spec.PR != 42 || spec.Prompt != tc.prompt || spec.Host != "fake" || spec.ReturnTo != "conv-9" || spec.Launch != tc.launch || !reflect.DeepEqual(eligible, tc.eligible) {
 				t.Fatalf("spec = %+v; want prompt %q, launch %q and eligible %v", spec, tc.prompt, tc.launch, tc.eligible)
 			}
 			e := spec.Eligible[0]
-			want := []string{"hostctl", "start", "--agent", e.Agent, "--model=" + e.Model, "--effort", e.Effort, "--prompt", tc.prompt, "--sha", spec.HeadSHA, "--back", "conv 9"}
+			want := []string{"hostctl", "start", "--agent", e.Agent, "--model=" + e.Model, "--effort", e.Effort, "--prompt", tc.prompt, "--sha", spec.HeadSHA, "--back", "conv-9"}
 			if !reflect.DeepEqual(spec.Command, want) {
 				t.Fatalf("command = %q, want %q", spec.Command, want)
 			}
@@ -534,6 +534,49 @@ func TestReviewNotify(t *testing.T) {
 	}
 }
 
+// A return target reaches launch commands, tool text and the reviewer's notify instructions on a fresh request
+// too, so it is checked there whether it comes from --return-to or the host's environment. Wrong behavior: exit 0
+// with the unchecked value in the printed command (#11).
+// spec: model-review / Return target checked on every request
+func TestReviewRequestChecksReturnTarget(t *testing.T) {
+	const prHead = "fedcba9876543210fedcba9876543210fedcba98"
+	prev := readPullBody
+	readPullBody = func(context.Context, string, int) (string, string, error) { return "", prHead, nil }
+	defer func() { readPullBody = prev }()
+	for _, tc := range []struct {
+		name string
+		args []string
+		env  map[string]string
+		code int
+	}{
+		{"flag-with-space", []string{"--return-to", "invalid session"}, map[string]string{"ATEAM_HOST": "t3code"}, 2},
+		{"t3-env-with-space", nil, map[string]string{"T3CODE_THREAD_ID": "invalid session"}, 2},
+		{"flag-option-like", []string{"--return-to", "-rf"}, map[string]string{"ATEAM_HOST": "t3code"}, 2},
+		{"t3-env-option-like", nil, map[string]string{"T3CODE_THREAD_ID": "--exec=x"}, 2},
+		{"t3-env-valid", nil, map[string]string{"T3CODE_THREAD_ID": "thr-9"}, 0},
+		{"flag-valid-inner-dash", []string{"--return-to", "a-b:c.d_e"}, map[string]string{"ATEAM_HOST": "t3code"}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeLaunchFile(t, root, ".agents/review-policy.json", `{"version":1,"cross_provider":true,"review_launch":"agent",`+launchTiers+`}`)
+			writeLaunchFile(t, root, ".agents/hosts/t3code.toml", "[launch]\ncommand = [\"t3\", \"start\", \"{prompt}\", \"--back\", \"{return_to}\"]\n[notify]\ncommand = [\"t3\", \"send\", \"{return_to}\"]\n")
+			writeLaunchFile(t, root, ".agents/ateam.json", `{"version": 1, "profiles": ["t3code"]}`)
+			var out bytes.Buffer
+			rec := &recorder{}
+			args := append(append([]string{"--implementer", "claude:opus:high", "--dry-run"}, tc.args...), "42")
+			code, stderr := captureStderr(t, func() int {
+				return reviewRequest(context.Background(), root, args, envOf(tc.env), &out, rec.run)
+			})
+			if code != tc.code || len(rec.calls) != 0 {
+				t.Fatalf("exit %d, runner calls %q, stderr %q; want exit %d and nothing run", code, rec.calls, stderr, tc.code)
+			}
+			if tc.code == 2 && (out.Len() != 0 || !strings.Contains(stderr, "return target")) {
+				t.Fatalf("output %q, stderr %q; want no output and an error naming the return target", out.String(), stderr)
+			}
+		})
+	}
+}
+
 // spec: openspec/specs/model-review/spec.md#Requirement: Review notify text
 func TestReviewNotifyNeedsReturnTo(t *testing.T) {
 	const sha = "0123456789abcdef0123456789abcdef01234567"
@@ -639,6 +682,7 @@ func TestReviewHostNeedsReadableSettings(t *testing.T) {
 }
 
 // spec: openspec/specs/model-review/spec.md#Requirement: Review notify text
+// spec: model-review / Return target checked on every request
 func TestReviewNotifyReviewerSession(t *testing.T) {
 	const sha = "0123456789abcdef0123456789abcdef01234567"
 	root := t.TempDir()
@@ -668,6 +712,7 @@ func TestReviewNotifyReviewerSession(t *testing.T) {
 			base + "; to re-review after fixes run ateam review request --reviewer-session " + strings.Repeat("a", 128) + " --return-to impl-1 42"},
 		{"from-at-129", []string{"--record", record, "--from", strings.Repeat("a", 129), "--return-to", "impl-1"}, map[string]string{"ATEAM_HOST": "cmdhost"}, 2, ""},
 		{"return-to-semicolon", []string{"--record", record, "--from", "conv-7", "--return-to", "impl-1; echo MARK"}, map[string]string{"ATEAM_HOST": "cmdhost"}, 2, ""},
+		{"return-to-option-like", []string{"--record", record, "--from", "conv-7", "--return-to", "-impl"}, map[string]string{"ATEAM_HOST": "cmdhost"}, 2, ""},
 		{"return-to-substitution", []string{"--decline", "--return-to", "$(id)"}, map[string]string{"ATEAM_HOST": "cmdhost"}, 2, ""},
 		{"decline-and-record", []string{"--decline", "--record", record, "--return-to", "impl-1"}, map[string]string{"ATEAM_HOST": "cmdhost"}, 2, ""},
 	} {
