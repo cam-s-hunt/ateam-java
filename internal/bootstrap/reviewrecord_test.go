@@ -168,15 +168,21 @@ func TestInitReviewRecordAIPHasNoPRWorkflow(t *testing.T) {
 
 // spec: openspec/specs/harness/spec.md#Requirement: Agent initialization and configuration parity
 func TestInitClaimNamesHostCreatedWorktrees(t *testing.T) {
-	// #296: T3 Code creates the worktree and a t3/<topic> branch, so the Claim exemption names it
-	// in both record modes, and the swap from the default sentence to the AIP one still applies.
+	// ateam wins over T3 Code (owner ruling 2026-12-08): the Claim exemption names only Enjoy and
+	// herdr, and a T3 thread claims with git worktree add, never T3's worktree mode or t3/ branches,
+	// in both record modes; the swap from the default sentence to the AIP one still applies.
 	_, none := initWithPolicy(t, "")
 	_, aip := initWithPolicy(t, `{"version":1,"review_record":"aip",`+recordTiers+`}`)
 	for mode, files := range map[string]map[string]string{"default": none, "aip": aip} {
 		protocol := files[".agents/protocol.md"]
-		for _, want := range []string{"`move_to_worktree`" + `, herdr, T3 Code)`, "T3 Code names its own `t3/<topic>`"} {
+		for _, want := range []string{"`move_to_worktree`" + `, herdr)`, "in T3 Code, claim with `git worktree add` and bind the thread to that checkout, never T3's worktree mode or `t3/` branches"} {
 			if !strings.Contains(protocol, want) {
 				t.Errorf("%s protocol missing %q", mode, want)
+			}
+		}
+		for _, stale := range []string{"herdr, T3 Code)", "T3 Code names its own"} {
+			if strings.Contains(protocol, stale) {
+				t.Errorf("%s protocol still exempts T3 Code with %q", mode, stale)
 			}
 		}
 	}
