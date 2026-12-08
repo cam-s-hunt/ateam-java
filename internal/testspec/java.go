@@ -1,0 +1,333 @@
+package testspec
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
+
+// Java test discovery is a Go-native lexer, not a Java parser (java-osh-1 design D2): it tokenises comments,
+// literals, annotations and braces well enough to find annotated test methods without a JDK. Unicode escapes
+// (\u000a inside a comment) are not decoded, a documented limit.
+
+type javaKind int
+
+const (
+	javaIdent javaKind = iota
+	javaPunct
+	javaLiteral
+	javaLineComment
+	javaBlockComment
+)
+
+type javaToken struct {
+	kind      javaKind
+	text      string
+	line, end int
+}
+
+// javaTestAnnotations are the last name segments of the JUnit 4 and JUnit 5 annotations that mark a test method.
+var javaTestAnnotations = map[string]bool{
+	"Test":              true,
+	"ParameterizedTest": true,
+	"RepeatedTest":      true,
+	"TestFactory":       true,
+	"TestTemplate":      true,
+}
+
+func scanJava(root, rel string) []declaration {
+	data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+	if err != nil {
+		return []declaration{{File: rel, Line: 1, Error: "read Java: " + err.Error()}}
+	}
+	return scanJavaSource(rel, data)
+}
+
+// scanJavaSource selects methods whose annotation stack holds a JUnit test annotation and attaches the contiguous
+// comment and annotation run above them, as scanRustSource does for Rust. Unsupported forms fail closed.
+func scanJavaSource(rel string, data []byte) []declaration {
+	toks, err := lexJava(data)
+	if err != nil {
+		return []declaration{{File: rel, Line: err.line, Error: "parse Java: " + err.msg}}
+	}
+	type runElem struct {
+		tok  javaToken
+		test bool
+	}
+	var out []declaration
+	var run []runElem
+	var types []string // one entry per open brace: the type it opens, or ""
+	pendingType := ""
+	lastCode := 0 // end line of the last code token, to drop trailing comments
+	for i := 0; i < len(toks); i++ {
+		t := toks[i]
+		if t.kind == javaLineComment || t.kind == javaBlockComment {
+			if len(run) == 0 && t.line == lastCode {
+				continue
+			}
+			run = append(run, runElem{tok: t})
+			continue
+		}
+		if t.kind == javaPunct && t.text == "@" && i+1 < len(toks) && toks[i+1].kind == javaIdent && toks[i+1].text != "interface" {
+			k, last := i+1, toks[i+1].text
+			for k+2 < len(toks) && toks[k+1].text == "." && toks[k+2].kind == javaIdent {
+				k, last = k+2, toks[k+2].text
+			}
+			if k+1 < len(toks) && toks[k+1].kind == javaPunct && toks[k+1].text == "(" {
+				closeAt := matchJava(toks, k+1, "(", ")")
+				if closeAt < 0 {
+					return []declaration{{File: rel, Line: t.line, Error: "parse Java: unterminated annotation"}}
+				}
+				k = closeAt
+			}
+			ann := javaToken{kind: javaPunct, text: "@", line: t.line, end: toks[k].end}
+			run = append(run, runElem{tok: ann, test: javaTestAnnotations[last]})
+			i = k
+			continue
+		}
+		isTest := false
+		for _, e := range run {
+			isTest = isTest || e.test
+		}
+		if isTest {
+			d := javaTestMethod(rel, toks, i, types)
+			for _, e := range run { // the first annotation, so editing only an annotation touches the test
+				if e.tok.text == "@" {
+					d.Start = e.tok.line
+					break
+				}
+			}
+			if d.Error == "" {
+				prev := t.line
+				for k := len(run) - 1; k >= 0; k-- {
+					e := run[k].tok
+					if e.end+1 < prev {
+						break
+					}
+					if e.kind == javaLineComment || e.kind == javaBlockComment {
+						d.Comments = append([]comment{{e.line, e.text}}, d.Comments...)
+					}
+					prev = e.line
+				}
+			}
+			out = append(out, d)
+		}
+		run = nil
+		switch {
+		case t.kind == javaIdent && (t.text == "class" || t.text == "interface" || t.text == "enum" || t.text == "record"):
+			if i+1 < len(toks) && toks[i+1].kind == javaIdent { // Foo.class is followed by punctuation, never a name
+				pendingType = toks[i+1].text
+			}
+		case t.kind == javaPunct && t.text == "{":
+			types = append(types, pendingType)
+			pendingType = ""
+		case t.kind == javaPunct && t.text == "}":
+			if len(types) == 0 {
+				return []declaration{{File: rel, Line: t.line, Error: "parse Java: unbalanced closing brace"}}
+			}
+			types = types[:len(types)-1]
+		case t.kind == javaPunct && t.text == ";":
+			pendingType = ""
+		}
+		lastCode = t.end
+	}
+	if len(types) > 0 {
+		return []declaration{{File: rel, Line: 1, Error: "parse Java: unclosed brace"}}
+	}
+	for _, e := range run {
+		if e.test {
+			return append(out, declaration{File: rel, Line: e.tok.line, Error: "test annotation is not on a method"})
+		}
+	}
+	return out
+}
+
+// javaTestMethod reads the member starting at toks[i], which follows a test annotation: modifiers, type parameters
+// and a return type, then the method name before "(", then a body. Name is Class.method, nested classes joined.
+func javaTestMethod(rel string, toks []javaToken, i int, types []string) declaration {
+	d := declaration{File: rel, Line: toks[i].line}
+	open := -1
+	for k := i; k < len(toks); k++ {
+		if toks[k].kind != javaPunct {
+			continue
+		}
+		if toks[k].text == "(" {
+			open = k
+			break
+		}
+		if toks[k].text == "{" || toks[k].text == ";" || toks[k].text == "=" {
+			break
+		}
+	}
+	if open < 1 || toks[open-1].kind != javaIdent {
+		d.Error = "test annotation is not on a method"
+		return d
+	}
+	var path []string
+	for _, name := range types {
+		if name != "" {
+			path = append(path, name)
+		}
+	}
+	d.Name = strings.Join(append(path, toks[open-1].text), ".")
+	closeAt := matchJava(toks, open, "(", ")")
+	if closeAt < 0 {
+		d.Error = d.Name + ": unterminated parameter list"
+		return d
+	}
+	for k := closeAt + 1; k < len(toks); k++ {
+		if toks[k].kind != javaPunct {
+			continue
+		}
+		switch toks[k].text {
+		case ";":
+			d.Error = d.Name + ": test method has no body"
+			return d
+		case "{":
+			end := matchJava(toks, k, "{", "}")
+			if end < 0 {
+				d.Error = d.Name + ": unclosed test method body"
+				return d
+			}
+			d.End = toks[end].end
+			return d
+		}
+	}
+	d.Error = d.Name + ": test method has no body"
+	return d
+}
+
+// matchJava returns the index of the punct closing the one at toks[open], or -1.
+func matchJava(toks []javaToken, open int, left, right string) int {
+	depth := 0
+	for k := open; k < len(toks); k++ {
+		if toks[k].kind != javaPunct {
+			continue
+		}
+		switch toks[k].text {
+		case left:
+			depth++
+		case right:
+			depth--
+			if depth == 0 {
+				return k
+			}
+		}
+	}
+	return -1
+}
+
+type javaLexError struct {
+	line int
+	msg  string
+}
+
+func lexJava(data []byte) ([]javaToken, *javaLexError) {
+	src := string(data)
+	var toks []javaToken
+	line := 1
+	i := 0
+	advance := func(end int) {
+		line += strings.Count(src[i:end], "\n")
+		i = end
+	}
+	fail := func(startLine int, what string) *javaLexError {
+		return &javaLexError{startLine, "unterminated " + what}
+	}
+	for i < len(src) {
+		c := src[i]
+		start, startLine := i, line
+		switch {
+		case c == '\n' || c == ' ' || c == '\t' || c == '\r' || c == '\f':
+			advance(i + 1)
+		case strings.HasPrefix(src[i:], "//"):
+			end := strings.IndexByte(src[i:], '\n')
+			if end < 0 {
+				end = len(src) - i
+			}
+			toks = append(toks, javaToken{javaLineComment, strings.TrimRight(src[i:i+end], "\r"), line, line})
+			i += end
+		case strings.HasPrefix(src[i:], "/*"): // Java block comments do not nest
+			end := strings.Index(src[i+2:], "*/")
+			if end < 0 {
+				return nil, fail(startLine, "block comment")
+			}
+			advance(i + 2 + end + 2)
+			toks = append(toks, javaToken{javaBlockComment, src[start:i], startLine, line})
+		case strings.HasPrefix(src[i:], `"""`):
+			k, ok := javaTextBlockEnd(src, i+3)
+			if !ok {
+				return nil, fail(startLine, "text block")
+			}
+			advance(k)
+			toks = append(toks, javaToken{javaLiteral, src[start:k], startLine, line})
+		case c == '"' || c == '\'':
+			k, ok := javaQuotedEnd(src, i+1, c)
+			if !ok {
+				if c == '"' {
+					return nil, fail(startLine, "string")
+				}
+				return nil, fail(startLine, "character literal")
+			}
+			advance(k)
+			toks = append(toks, javaToken{javaLiteral, src[start:k], startLine, line})
+		case c == '_' || c == '$' || c >= 0x80 || unicode.IsLetter(rune(c)) || unicode.IsDigit(rune(c)):
+			k := i
+			for k < len(src) {
+				r, size := utf8.DecodeRuneInString(src[k:])
+				if r != '_' && r != '$' && !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+					break
+				}
+				k += size
+			}
+			if k == i { // a non-identifier rune
+				_, size := utf8.DecodeRuneInString(src[i:])
+				k = i + size
+				toks = append(toks, javaToken{javaPunct, src[i:k], line, line})
+				i = k
+				continue
+			}
+			toks = append(toks, javaToken{javaIdent, src[i:k], line, line})
+			i = k
+		default:
+			toks = append(toks, javaToken{javaPunct, string(c), line, line})
+			i++
+		}
+	}
+	return toks, nil
+}
+
+// javaQuotedEnd returns the index after the quote closing a string or character literal that opened before i.
+// Neither may span a line.
+func javaQuotedEnd(src string, i int, quote byte) (int, bool) {
+	for i < len(src) {
+		switch src[i] {
+		case '\\':
+			i += 2
+		case '\n':
+			return 0, false
+		case quote:
+			return i + 1, true
+		default:
+			i++
+		}
+	}
+	return 0, false
+}
+
+// javaTextBlockEnd returns the index after the """ closing a text block whose content starts at i.
+func javaTextBlockEnd(src string, i int) (int, bool) {
+	for i < len(src) {
+		if src[i] == '\\' {
+			i += 2
+			continue
+		}
+		if strings.HasPrefix(src[i:], `"""`) {
+			return i + 3, true
+		}
+		i++
+	}
+	return 0, false
+}

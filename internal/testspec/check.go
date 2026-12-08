@@ -156,7 +156,8 @@ func Check(ctx context.Context, root, base string) ([]Diagnostic, error) {
 			}
 		}
 		rustSource := strings.HasSuffix(rel, ".rs")
-		if !goTest && !jsTest && !rustSource {
+		javaSource := strings.HasSuffix(rel, ".java")
+		if !goTest && !jsTest && !rustSource && !javaSource {
 			return nil
 		}
 		if entry.Type()&os.ModeSymlink != 0 {
@@ -168,6 +169,8 @@ func Check(ctx context.Context, root, base string) ([]Diagnostic, error) {
 			declarations = append(declarations, scanGo(root, rel)...)
 		case rustSource:
 			declarations = append(declarations, scanRust(root, rel)...)
+		case javaSource:
+			declarations = append(declarations, scanJava(root, rel)...)
 		default:
 			jsFiles = append(jsFiles, rel)
 		}
