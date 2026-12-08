@@ -1,7 +1,8 @@
 package bootstrap
 
 import (
-	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,10 +13,7 @@ import (
 // card paragraph once, behind the T3 condition (#304).
 // spec: harness / T3 Code in-thread confidence card
 func TestT3CardTemplate(t *testing.T) {
-	root := t.TempDir()
-	if _, err := InitRepo(context.Background(), root, Options{}); err != nil {
-		t.Fatalf("init: %v", err)
-	}
+	root, _ := initWith(t, "", t3Settings)
 	card, err := os.ReadFile(filepath.Join(root, t3CardPath))
 	if err != nil {
 		t.Fatal(err)
@@ -51,6 +49,57 @@ func TestT3CardTemplate(t *testing.T) {
 	}
 	if string(repoCard) != t3CardHTML {
 		t.Errorf("%s differs from the bootstrap template", t3CardPath)
+	}
+}
+
+// t3Settings turns on the t3code profile (#7).
+const t3Settings = `{"version": 1, "profiles": ["t3code"]}`
+
+// Without the t3code profile init writes nothing about T3 Code; with it, the card and both paragraphs (#7).
+// spec: harness / T3 Code is an opt-in profile where ateam governs
+func TestT3ProfileGatesInitOutput(t *testing.T) {
+	offDefault, _ := initWithPolicy(t, "")
+	offAIP, _ := initWithPolicy(t, `{"version":1,"review_record":"aip",`+recordTiers+`}`)
+	for _, off := range []string{offDefault, offAIP} {
+		scanNoT3(t, off)
+	}
+	_, on := initWith(t, "", t3Settings)
+	if on[t3CardPath] == "" {
+		t.Errorf("init with the profile did not write %s", t3CardPath)
+	}
+	for skill, card := range map[string][2]string{"pickup": {"Pickup", "../handoff/t3-card.html"}, "handoff": {"Handoff", "t3-card.html"}} {
+		if n := strings.Count(on[".agents/skills/"+skill+"/SKILL.md"], t3CardParagraph(card[0], card[1])); n != 1 {
+			t.Errorf("init with the profile: %s card paragraph appears %d times, want 1", skill, n)
+		}
+	}
+	if !strings.Contains(on[".agents/protocol.md"], t3ClaimClause) {
+		t.Errorf("init with the profile: protocol lacks the T3 Claim sentence")
+	}
+}
+
+// scanNoT3 fails for any file under root that names T3 Code.
+func scanNoT3(t *testing.T, root string) {
+	t.Helper()
+	if _, err := os.Stat(filepath.Join(root, t3CardPath)); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("init without the profile wrote %s (stat err %v)", t3CardPath, err)
+	}
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		for _, banned := range []string{"T3CODE_THREAD_ID", "T3 Code", "t3-card"} {
+			if strings.Contains(string(b), banned) {
+				t.Errorf("init without the profile: %s contains %q", path, banned)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 

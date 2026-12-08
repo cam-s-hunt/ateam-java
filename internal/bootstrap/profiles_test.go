@@ -127,8 +127,14 @@ func TestProfileSettingsValidation(t *testing.T) {
 func TestProfileSkillsMatchEmbeddedDirectories(t *testing.T) {
 	for p := range state.KnownProfiles {
 		want := append([]string{}, profileSkills[p]...)
+		if _, listed := profileSkills[p]; !listed {
+			t.Fatalf("profile %s has no profileSkills entry", p)
+		}
 		if len(want) == 0 {
-			t.Fatalf("profile %s has no skills", p)
+			if _, err := profileFS.ReadDir("profiles/" + p + "/skills"); err == nil {
+				t.Fatalf("profile %s lists no skills but embeds a skills directory", p)
+			}
+			continue // t3code gates init output instead of adding skills (#7)
 		}
 		entries, err := profileFS.ReadDir("profiles/" + p + "/skills")
 		if err != nil {

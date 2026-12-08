@@ -2,6 +2,8 @@ package bootstrap
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -86,6 +88,9 @@ func initWithSettings(t *testing.T, policy, settings string) (string, map[string
 	got := map[string]string{}
 	for rel := range defaultTemplateFiles() {
 		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+		if rel == t3CardPath && errors.Is(err, fs.ErrNotExist) {
+			continue // written only with the t3code profile (#7)
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -97,6 +102,7 @@ func initWithSettings(t *testing.T, policy, settings string) (string, map[string
 // spec: openspec/specs/harness/spec.md#Requirement: Committed team settings file
 func TestInitMergeMethod(t *testing.T) {
 	defaults := defaultTemplateFiles()
+	applyT3Profile(defaults, false) // none of these settings names the t3code profile (#7)
 	closeFiles := map[string]bool{"AGENTS.md": true, ".agents/rules-index.md": true, ".agents/protocol.md": true}
 	for _, c := range []struct {
 		name, settings  string

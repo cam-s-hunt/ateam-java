@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -16,9 +17,16 @@ import (
 // merge gate live in .agents/review-policy.json or gate-protected workflow env instead.
 const SettingsPath = ".agents/ateam.json"
 
-// KnownProfiles are the opt-in skill sets a team can name in profiles; ateam init writes each one's skills and
-// ateam doctor checks them (#1). osh is OpenSensorHub driver and node work.
-var KnownProfiles = map[string]bool{"osh": true}
+// ProfileT3Code turns on T3 Code host support: host detection from T3CODE_THREAD_ID and the T3 card,
+// card paragraphs and Claim sentence ateam init writes (#7). Without it a T3 thread is a plain terminal.
+const ProfileT3Code = "t3code"
+
+// KnownProfiles are the opt-in extras a team can name in profiles; ateam init writes each one's files and
+// ateam doctor checks them (#1). osh is OpenSensorHub driver and node work; t3code is T3 Code host support.
+var KnownProfiles = map[string]bool{"osh": true, ProfileT3Code: true}
+
+// HasProfile reports whether the settings name profile p.
+func (s Settings) HasProfile(p string) bool { return slices.Contains(s.Profiles, p) }
 
 // maxSettingsBytes caps the file so a stray large commit cannot stall a hook.
 const maxSettingsBytes = 64 << 10
@@ -130,7 +138,7 @@ func parseSettings(data []byte) (Settings, error) {
 	profileSeen := map[string]bool{}
 	for _, p := range s.Profiles {
 		if !KnownProfiles[p] {
-			return Settings{}, fmt.Errorf("profiles: unknown profile %q (known: osh)", p)
+			return Settings{}, fmt.Errorf("profiles: unknown profile %q (known: osh, t3code)", p)
 		}
 		if profileSeen[p] {
 			return Settings{}, fmt.Errorf("profiles: %q is listed twice", p)

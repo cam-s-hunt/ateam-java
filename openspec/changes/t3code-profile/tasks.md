@@ -6,12 +6,12 @@
 
 ## 2. Implementation
 
-- [ ] 2.1 D2 Claim wording (`AGENTS.md:99`, `.agents/protocol.md:30`, `internal/bootstrap/templates.go:541`, `internal/bootstrap/reviewrecord.go:27`): drop the T3 worktree-mode exemption; T3 sentence says claim with `git worktree add` and bind the thread. Accept: `TestInitClaimNamesHostCreatedWorktrees` asserts the new sentence and no exemption, in both record modes.
-- [ ] 2.2 D2 docs and skill: `docs/hosts.md` T3 section ("ateam wins" first, opt-in, worktree advice replaced), support-table row; `.agents/skills/coordinate/SKILL.md:30` binds T3 launches to a `.worktrees/` checkout. Accept: `ateam doctor --check` parity.
-- [ ] 2.3 D1 `internal/state/settings.go:21` and `internal/bootstrap/profiles.go:20`: add `t3code` with no skills. Accept: settings validation accepts it.
-- [ ] 2.4 D1 init gates (`internal/bootstrap/templates.go:506`, the pickup/handoff skill bodies, both Claim steps): without the profile, omit the card, strip each card paragraph and the T3 Claim sentence. Accept: new test for both scenarios ("No profile, no T3 output", "Profile on"); mutation `detection` with the gate removed.
-- [ ] 2.5 D1/D3 detection (`cmd/ateam/reviewlaunch.go:62,216,554`): read `T3CODE_THREAD_ID` only with the profile; `ATEAM_HOST` still wins. Accept: `TestDetectHost` rows for profile on, off, and explicit override; mutation `detection`.
-- [ ] 2.6 This repository: `.agents/ateam.json` with `"profiles": ["t3code"]`. Accept: `ateam doctor --check` green here.
+- [x] 2.1 D2 Claim wording (`AGENTS.md:99`, `.agents/protocol.md:30`, `internal/bootstrap/templates.go:541`, `internal/bootstrap/reviewrecord.go:27`): drop the T3 worktree-mode exemption; T3 sentence says claim with `git worktree add` and bind the thread. Accept: `TestInitClaimNamesHostCreatedWorktrees` asserts the new sentence and no exemption, in both record modes.
+- [x] 2.2 D2 docs and skill: `docs/hosts.md` T3 section ("ateam wins" first, opt-in, worktree advice replaced), support-table row; `.agents/skills/coordinate/SKILL.md:30` binds T3 launches to a `.worktrees/` checkout. Accept: `ateam doctor --check` parity.
+- [x] 2.3 D1 `internal/state/settings.go:21` and `internal/bootstrap/profiles.go:20`: add `t3code` with no skills (`state.ProfileT3Code`, `Settings.HasProfile`); `addProfileFiles` skips a profile with no skills (it panicked on the missing embedded directory). Accept: settings validation accepts it; `TestProfileSkillsMatchEmbeddedDirectories` allows a skill-less profile only with no embedded directory.
+- [x] 2.4 D1 init gates (`applyT3Profile` in `internal/bootstrap/profiles.go`, called from both `templateFiles` paths): without the profile, omit the card, strip each card paragraph, the T3 Claim sentence (`t3ClaimClause`) and the T3 clauses in the coordinate and review-pr skills (`t3SkillClauses`). Accept: `TestT3ProfileGatesInitOutput` (default and AIP record modes scanned for any T3 text; profile on writes card, paragraphs and Claim sentence); `ateam mutate` with the gate forced off: `detection`.
+- [x] 2.5 D1/D3 detection (`cmd/ateam/reviewlaunch.go`, `detectHost(getenv, t3)`, `t3ProfileOn(root)` at both callers): read `T3CODE_THREAD_ID` only with the profile; `ATEAM_HOST` still wins. Accept: `TestDetectHost` rows `t3code-profile-off`, `t3code-profile-off-alone`, `t3code-override-profile-off`; `ateam mutate` with the profile check removed: `detection`. `TestReviewNotifyNeedsReturnTo` writes the profile for its T3 rows.
+- [x] 2.6 This repository: `.agents/ateam.json` with `"profiles": ["t3code"]`; `docs/adoption.md` settings table and `docs/hosts.md` opt-in paragraph. Accept: `ateam doctor --check` 0 violations here.
 - [ ] 2.7 `task verify`, `ateam doctor --check`.
 
 ## 3. Close

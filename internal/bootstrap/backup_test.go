@@ -41,6 +41,7 @@ func readRel(t *testing.T, root, rel string) string {
 // spec: openspec/specs/harness/spec.md#Requirement: Agent initialization and configuration parity
 func TestForceInitBacksUpModifiedHarnessDocuments(t *testing.T) {
 	templates := defaultTemplateFiles()
+	applyT3Profile(templates, false) // init in a bare root writes no T3 parts (#7)
 	for _, rel := range harnessDocs {
 		t.Run(rel, func(t *testing.T) {
 			root := t.TempDir()

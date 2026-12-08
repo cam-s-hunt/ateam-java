@@ -47,6 +47,13 @@ func TestEmbeddedTemplatesShip(t *testing.T) {
 	}
 
 	dir := t.TempDir()
+	// With the t3code profile every embedded file ships verbatim; without it, applyT3Profile trims the T3 parts (#7).
+	if err := os.MkdirAll(filepath.Join(dir, ".agents"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".agents", "ateam.json"), []byte(`{"version": 1, "profiles": ["t3code"]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := InitRepo(context.Background(), dir, Options{}); err != nil {
 		t.Fatalf("InitRepo: %v", err)
 	}
