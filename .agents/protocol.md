@@ -52,6 +52,7 @@ Shared truth lives in the repository's versioned code, `openspec/` specs and cha
    - **Never run destructive git commands** (`git checkout --`, `git restore`, `git stash`, `git clean`, `git reset --hard`) to undo a test mutation; they destroy uncommitted/untracked work.
    - For Go source files (`!_test.go`), write the mutant to a copy outside the repository (`${TMPDIR:-/tmp}/mutant.go`) and run `task mutate:check -- -pkg ./path/to -test TestName -file path/to/file.go -mutant "${TMPDIR:-/tmp}/mutant.go" -expect-text 'expected failure'`. It uses `go test -overlay` so zero repository files are modified.
    - For Rust crates, run `cargo mutants` (it mutates a copy of the tree, so it is non-destructive; Docker-only repos run it inside the build container) and map its outcomes: `caught` → `detection`, `missed` → `survivor`, `unviable` → `invalid`, `timeout` or a failing baseline → `inconclusive`. `ateam mutate` stays Go-only.
+   - For Java, run PIT (the `info.solidsoft.pitest` Gradle plugin or `pitest-maven`; it mutates bytecode in memory, so the tree is untouched) and map its outcomes: `KILLED` → `detection`, `SURVIVED` or `NO_COVERAGE` → `survivor`, `NON_VIABLE` → `invalid`, `TIMED_OUT`, `MEMORY_ERROR` or `RUN_ERROR` → `inconclusive`.
    - For non-Go files (scripts, fixtures), back up with `cp path/to/file "${TMPDIR:-/tmp}/file.bak" && shasum -a 256 path/to/file` before and verify the SHA-256 checksum matches after restoring.
    - Report the exact outcome: **`detection`** (baseline passed, mutant failed with the expected assertion, after-run passed), **`survivor`** (mutant compiled and was reached, but test passed), **`invalid`** (mutant failed to build or test never reached the mutated lines), or **`inconclusive`** (timeout, signal, or unrelated failure). Never report a `survivor` or `inconclusive` run as a `detection`.
 3. **Generated checks (Fuzz targets & Property-Based Testing):**
@@ -65,7 +66,7 @@ Shared truth lives in the repository's versioned code, `openspec/` specs and cha
 
 ## Test-to-spec attribution
 
-Every Go `Test`, `Fuzz` and executable `Example`, every Vitest test and every Rust test carries a `// spec:` or `//aip:verifies` citation that `task test:spec` (`ateam test-spec`) resolves; missing, malformed or dangling citations fail the gate. Keep citations current when requirements move or are renamed. Attribution validates syntax and reference existence, not whether assertions prove the requirement or whether all specifications have tests: review must assess those claims separately. Read [the test attribution reference](../docs/test-attribution.md) when adding, moving or citing tests.
+Every Go `Test`, `Fuzz` and executable `Example`, every Vitest test, every Rust test and every JUnit test carries a `// spec:` or `//aip:verifies` citation that `task test:spec` (`ateam test-spec`) resolves; missing, malformed or dangling citations fail the gate. Keep citations current when requirements move or are renamed. Attribution validates syntax and reference existence, not whether assertions prove the requirement or whether all specifications have tests: review must assess those claims separately. Read [the test attribution reference](../docs/test-attribution.md) when adding, moving or citing tests.
 
 ## 4. Configured Model Routing & Independent Review
 

@@ -2,7 +2,7 @@
 
 The binding rule is in [the shared protocol](../.agents/protocol.md#test-to-spec-attribution). This page holds its syntax, scanner rules and language limits.
 
-Run `ateam test-spec` (or `task test:spec`) to deterministically validate every Go `Test`, `Fuzz`, and executable `Example` declaration and every Vitest `it`/`test` declaration, and every Rust function whose outer attribute path ends in `test` (`#[test]`, `#[tokio::test]`, `#[async_std::test]`, any arguments). Attach one or more line comments directly to the declaration, naming an existing repository-relative specification and exact requirement heading (or the `<capability> / <exact title>` shorthand):
+Run `ateam test-spec` (or `task test:spec`) to deterministically validate every Go `Test`, `Fuzz`, and executable `Example` declaration and every Vitest `it`/`test` declaration, and every Rust function whose outer attribute path ends in `test` (`#[test]`, `#[tokio::test]`, `#[async_std::test]`, any arguments), and every Java method annotated `@Test`, `@ParameterizedTest`, `@RepeatedTest`, `@TestFactory` or `@TestTemplate`, matched by the annotation's last name segment (JUnit 4 or 5; a custom meta-annotation and JUnit 3 `testX()` methods are not found). Attach one or more line comments directly to the declaration, naming an existing repository-relative specification and exact requirement heading (or the `<capability> / <exact title>` shorthand):
 
 ```go
 // spec: openspec/specs/harness/spec.md#Requirement: OpenSpec queue and stray Hold detection

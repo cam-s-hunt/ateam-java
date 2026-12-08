@@ -1,6 +1,6 @@
 # Adopting ATeam in a repository
 
-ATeam is an opinionated, Go-first agent harness, with partial Rust support ([Rust repositories](#rust-repositories)). Its portable coordination mechanisms can be useful in other projects, but it does not provide a validated end-to-end workflow for every language. Choose its workflow intentionally: the generated instructions favor Ponytail’s smallest-complete-change discipline, OpenSpec, worktrees, issue-linked draft PRs, and explicit handoffs.
+ATeam is an opinionated, Go-first agent harness, with partial Rust and Java support ([Rust repositories](#rust-repositories), [Java repositories](#java-repositories)). Its portable coordination mechanisms can be useful in other projects, but it does not provide a validated end-to-end workflow for every language. Choose its workflow intentionally: the generated instructions favor Ponytail’s smallest-complete-change discipline, OpenSpec, worktrees, issue-linked draft PRs, and explicit handoffs.
 
 See [bringing ateam into an existing repository](brownfield.md) for a worked path through `init` and `doctor`, and [how the harness runs](hook-flow.md) for the hook lifecycle and which workflow rules rely on agent cooperation.
 
@@ -17,7 +17,7 @@ For non-Go mutation evidence, the shared protocol describes a manual backup/chec
 
 ## Feature and language boundaries
 
-ATeam is an opinionated harness primarily grounded in Go development. Initialization uses the same templates for all project languages; it does not detect language support or create a Taskfile. Review and adapt these instructions before adoption. ateam mutate checks only non-test .go source (Rust adopters use cargo-mutants; see [Rust repositories](#rust-repositories)); verification targets belong to the adopting project. Shortcut scanning covers only .go, .ts, .js, .svelte, .sh, .yml, .yaml, .rs, and .py files (excluding Go tests, .test.ts files, and target, .venv, and `__pycache__` directories; Dockerfile and .toml are not scanned). Other languages are not validated as complete workflows. Ponytail modes change injected guidance, not model settings or guaranteed compliance. Use across the repositories that adopt it, not a built-in measurement, is the evidence for what works.
+ATeam is an opinionated harness primarily grounded in Go development. Initialization uses the same templates for all project languages; it does not detect language support or create a Taskfile. Review and adapt these instructions before adoption. ateam mutate checks only non-test .go source (Rust adopters use cargo-mutants and Java adopters use PIT; see [Rust repositories](#rust-repositories) and [Java repositories](#java-repositories)); verification targets belong to the adopting project. Shortcut scanning covers only .go, .ts, .js, .svelte, .sh, .yml, .yaml, .rs, .py, and .java files (excluding Go tests, .test.ts files, target, .venv, and `__pycache__` directories, Gradle and Maven build output, and submodule checkouts; Dockerfile and .toml are not scanned). Other languages are not validated as complete workflows. Ponytail modes change injected guidance, not model settings or guaranteed compliance. Use across the repositories that adopt it, not a built-in measurement, is the evidence for what works.
 
 | Feature | Current behavior |
 | --- | --- |
@@ -26,8 +26,8 @@ ATeam is an opinionated harness primarily grounded in Go development. Initializa
 | OpenSpec tracks (`spec-queue`, `spec-check`) | Language-independent workflow files under `openspec/`. Non-trivial changes declare `quick` (`proposal.md` + `tasks.md`, no `design.md`) or `design` (adds `design.md` via `/design` and `.agents/contracts/architect.md` when a Requirement, cross-capability change, adopter surface, boot/durability path, or gate file is in scope), gated on `Approved-by: <name> (<YYYY-MM-DD>) sha256:<12 hex>` in `proposal.md` (bound to the digest of `proposal.md`, `design.md` and the change's `specs/*/spec.md` deltas; `spec-check` fails once it is stale) and Task 1's `Hold: OPEN-Q proposal awaits owner approval`. `ateam state spec-check` enforces task-scoped `Hold:` placement in Go, warns without failing past 60 lines (`proposal.md`) or 120 lines (`design.md`), and runs `openspec validate --all --strict --no-interactive` when `node_modules/.bin/openspec` or `openspec` on `PATH` exists (printing a skip notice otherwise). `ateam init` writes `openspec/config.yaml` as `schema: spec-driven` plus the `rules: design:` that `.agents/skills/design/SKILL.md` also carries, so `openspec instructions design` shows them; an existing `openspec/config.yaml` is left untouched. Triggers are reviewed by humans/agents, not diff-parsed, and `ateam review gate` prints a non-blocking note when a code PR's OpenSpec change lacks `Approved-by:`. |
 | `ateam test-spec` | Validates attached `// spec:` references on Go Test/Fuzz/executable Example, Vitest, and Rust (`#[test]`-style attribute) declarations against exact OpenSpec requirement headings. This is syntactic attribution, not semantic coverage. A brownfield repository starts with `--base <ref>`, which gates only tests changed since `<ref>` ([brownfield guide](brownfield.md#5-gate-new-tests-first)). Other test frameworks/languages need project-owned enforcement; initialization does not create a Taskfile gate. See [the protocol](../.agents/protocol.md#test-to-spec-attribution). |
 | `ateam review` | Optional project-approved model comparisons and independent review evidence. Requires explicit policy. `setup`, `route`, `check` and `compare` launch no models; `ateam review request` starts a reviewer only under `review_launch: agent` with a host manifest ([review launch hosts](hosts.md#optional-review-launch-hosts)). Enforces no runtime sandbox and installs no branch protection. See [model review](model-review.md). |
-| `ateam mutate` | Requires a non-test `.go` target, an external mutant copy, and a working Go test environment. Rejects other source extensions before starting tests. Rust adopters run `cargo-mutants` instead ([Rust repositories](#rust-repositories)); there is no Python or JavaScript recipe. |
-| `ateam state debt` | Scans only `.go`, `.ts`, `.js`, `.svelte`, `.sh`, `.yml`, `.yaml`, `.rs`, `.py`. Skips `_test.go` and `.test.ts`, plus any directory with one of these names at any depth: `.git`, `.ateam`, `.agents`, `.claude`, `.codex`, `.gemini`, `.worktrees`, `.enjoy-logs`, `.svelte-kit`, `node_modules`, `dist`, `coverage`, `playwright-report`, `test-results`, `openspec`, `testdata`, `target`, `.venv`, and `__pycache__`; `vendor`, `build`, `bin`, `docs`, and `benchmarks` are skipped only at the repository root, so `internal/build/` and a Rust `src/bin/` are scanned. Lines of any length are read. Extensionless `Dockerfile` and `.toml` (`Cargo.toml`) are not scanned by decision (#383): keep build-file shortcuts in a scanned script or source file. Java, JSX, and TSX files are skipped, not diagnosed as unsupported. |
+| `ateam mutate` | Requires a non-test `.go` target, an external mutant copy, and a working Go test environment. Rejects other source extensions before starting tests. Rust adopters run `cargo-mutants` ([Rust repositories](#rust-repositories)) and Java adopters run PIT ([Java repositories](#java-repositories)) instead; there is no Python or JavaScript recipe. |
+| `ateam state debt` | Scans only `.go`, `.ts`, `.js`, `.svelte`, `.sh`, `.yml`, `.yaml`, `.rs`, `.py`, `.java`. Skips `_test.go` and `.test.ts`, plus any directory with one of these names at any depth: `.git`, `.ateam`, `.agents`, `.claude`, `.codex`, `.gemini`, `.worktrees`, `.enjoy-logs`, `.svelte-kit`, `node_modules`, `dist`, `coverage`, `playwright-report`, `test-results`, `openspec`, `testdata`, `target`, `.venv`, and `__pycache__`; a `build` directory beside a Gradle build or settings script, any `.gradle` directory, and each path the root `.gitmodules` lists are skipped too; `vendor`, `build`, `bin`, `docs`, and `benchmarks` are skipped only at the repository root, so `internal/build/` and a Rust `src/bin/` are scanned. Lines of any length are read. Extensionless `Dockerfile` and `.toml` (`Cargo.toml`) are not scanned by decision (#383): keep build-file shortcuts in a scanned script or source file. JSX and TSX files are skipped, not diagnosed as unsupported. |
 | Shortcut syntax | A line must begin with optional whitespace followed by `//`, `///`, `//!` (optionally followed by a nested `//`), `#`, or `--`, then `shortcut:`. The first comma outside `()` and `[]` separates the limit from its revisit trigger; when no comma is outside brackets (for example `a (b, c)` or an unclosed `(`), the first comma does. This is a text scan, not a language parser; trailing code comments and HTML comments are not recognized. |
 | `ateam task` / `ateam_task` | Requires a project-owned `Taskfile.yml` and the Task executable to run targets. Target discovery asks `task --list-all --json`, so Task v3 `includes:` targets are listed and accepted (#206); when the Task executable is absent or fails, it falls back to two-space-indented top-level tasks in the root `Taskfile.yml`. Missing Taskfiles or unknown targets produce errors. |
 | `ateam doctor` | Checks local file/configuration parity, schema budget, and measured hook latency (warns above the 10ms target, fails `--check` above 100ms; best of three warm runs). Plain `ateam doctor` prints the report and exits 0; only `ateam doctor --check` exits 1 on a violation, so a script or CI job that gates on doctor passes `--check` (#468). `AGENTS.md` and `.agents/rules-index.md` must agree with each other on numbered rule sections and table rows, and `.agents/protocol.md` must keep the phrases the harness depends on, but the rules themselves are yours (#158). Only the nine canonical skills (`pickup`, `handoff`, `preflight`, `ponytail`, `review-pr`, `design`, `coordinate`, `prepare`, `cleanup`) get strict checks; other skills are listed as `adopter_skills` and adapter aliases as `skill_aliases` (#159). It warns about completed but unarchived OpenSpec changes, duplicate `ateam serve` processes, and a running `ateam mcp` process that serves this repository and is older than the build it is compared with (`HEAD` in the ateam checkout, the on-disk `bin/ateam` elsewhere); processes serving other repositories are listed but not warned about, and the binary-versus-`HEAD` provenance check applies only in the ateam checkout (#150, #151). It fails `--check` when the root `Taskfile.yml` is missing or has no `verify` task, found the way `ateam task` lists targets (a `verify` alias does not count), because the shipped skills and protocol run `task verify` (#415). It warns, never fails, when `.agents/review-policy.json` ranks a model differently from ateam's built-in reference table or lacks one of its entries, and when a Claude, Codex or Gemini settings file or agent frontmatter names a model no tier ranks; `--models` also asks each provider with a key in the environment (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY` or `GOOGLE_API_KEY`) which models it serves, caching the IDs in `.ateam/models.json` for 24 hours, and reads the model lines on the last 20 merged pull requests (#505). It warns, never fails, when a `.agents/hosts/` manifest lacks a fix a release required ([review launch hosts](hosts.md#optional-review-launch-hosts), #536). Plain `ateam doctor` makes no network call. Does not validate your language toolchain, task coverage, or actual live-agent integration. |
@@ -72,6 +72,65 @@ verify:
 Docker-only: replace the `cargo` lines with `docker build --target test .` (a stage that runs clippy and tests) plus the container smoke tests, and keep the three `ateam` lines on the host.
 
 **Generated instructions.** `ateam init` writes the same text for every language; tool names in it are labelled examples (Go: `gofmt`, `go vet`, `revive`, `testing.F`; Rust: `rustfmt`, `clippy`, `proptest`, `cargo-mutants`). Replace `.agents/rules-index.md` whole with your own rows, as the [brownfield guide](brownfield.md) describes. ateam ships no Rust developer or reviewer contract: add one as an [existing specialist contract](brownfield.md#existing-specialist-contracts) (for example `.agents/contracts/rust-reviewer.md`) that opens by pointing at the base contract.
+
+## Java repositories
+
+What a Gradle or Maven repository gets (#1). The first target is OpenSensorHub driver work; see *OpenSensorHub profile*
+below.
+
+**Works unchanged.** Hooks, MCP, modes, pickup/handoff, forge state and the merge gate, OpenSpec tracks, and
+`ateam doctor` read repository and session metadata, not a compiler.
+
+**Java-aware.** `ateam state debt` scans `.java`. It skips a `build` directory beside a Gradle build or settings
+script, any `.gradle` directory, a `target` directory, and every path the root `.gitmodules` lists. `ateam test-spec`
+gates every method whose annotation stack holds `@Test`, `@ParameterizedTest`, `@RepeatedTest`, `@TestFactory` or
+`@TestTemplate`, matched by the last name segment, so `@org.junit.Test` counts. Javadoc and other annotations may sit
+between the `// spec:` line and the method. It needs no JDK, and it skips the same build output and submodules,
+including a Maven `target` beside `pom.xml`. Two forms are not found: a test marked only by your own annotation that is
+meta-annotated with `@Test`, and a JUnit 3 `testX()` method. Cite a plain `@Test` wrapper instead. An unterminated
+comment, string, character literal or text block fails closed ([protocol](../.agents/protocol.md#test-to-spec-attribution)).
+Unicode escapes such as `\u000a` inside comments are not decoded.
+
+**Mutation evidence: PIT.** `ateam mutate` stays Go-only. PIT mutates bytecode in memory, so the working tree stays
+untouched. With Gradle, add the `info.solidsoft.pitest` plugin (checked: 1.19.0, PIT 1.30.2) and run `./gradlew
+pitest`. With Maven, run `mvn org.pitest:pitest-maven:mutationCoverage`. JUnit 4 works out of the box; JUnit 5 also
+needs `pitest-junit5-plugin` (checked: 1.2.3). Limit the run to the code a test covers with `targetClasses`, and read
+the outcomes from `build/reports/pitest/` (Maven: `target/pit-reports/`). Report them in ateam's vocabulary:
+
+| PIT | Report as |
+| --- | --- |
+| `KILLED` | `detection` |
+| `SURVIVED`, `NO_COVERAGE` | `survivor` |
+| `NON_VIABLE` | `invalid` |
+| `TIMED_OUT`, `MEMORY_ERROR`, `RUN_ERROR` | `inconclusive` |
+
+**Worktrees and submodules.** Each git worktree has its own submodule checkouts. After the Claim step's `git worktree
+add`, run `git submodule update --init` in the new worktree before the first build. A composite build
+(`includeBuild 'include/osh-core'`) otherwise fails to find the included project.
+
+**A `task verify` for Gradle:**
+
+```yaml
+verify:
+  cmds:
+    - git submodule update --init
+    - ./gradlew build          # compiles, runs JUnit, and runs check tasks such as Spotless or Checkstyle
+    - ateam state spec-check
+    - ateam test-spec
+    - ateam doctor --check
+```
+
+For Maven, replace the two Gradle lines with `mvn -B verify`. Record the exit status of the build command itself.
+Piping it through `| tail` reports the exit status of `tail`, so a failing build reads as passing.
+
+**Generated instructions.** `ateam init` writes the same text for every language; tool names in it are labelled
+examples (Java: `./gradlew check`, `mvn verify`, PIT). Language-server and output-compression options for Java
+(`jdtls-lsp`, rtk's `gradlew` and `mvn` filters) are in the [context tooling guide](context-tooling.md).
+
+**OpenSensorHub profile.** A repository that builds OpenSensorHub drivers or nodes can add `"profiles": ["osh"]` to
+`.agents/ateam.json`. `ateam init` then writes three skills, `osh-driver`, `osh-node` and `osh-consys`, with their
+adapters, and `ateam doctor --check` checks them. They pin `osh-core` to tag `v2.0.5` (Java 17, Gradle 8.10.2,
+JUnit 4.13).
 
 ## What the host governs
 
