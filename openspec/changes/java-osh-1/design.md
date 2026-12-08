@@ -1,8 +1,7 @@
 # Design: java-osh-1
 
-Drafted by the read-only design role: provider `anthropic`, model `claude-opus-5-5`, reasoning effort as set by the
-launching host. Every repository claim was opened in this run at `e271c98`; upstream claims were read through the
-GitHub API at the refs named.
+Drafted by the read-only design role (`anthropic`, `claude-opus-5-5`). Repository claims opened at `e271c98`;
+upstream claims read through the GitHub API at the refs named.
 
 ## Context
 
@@ -15,13 +14,11 @@ GitHub API at the refs named.
   declarations*; `docs/adoption.md:37-75` *Rust repositories*; `.agents/protocol.md:54` cargo-mutants mapping.
 - **Debt scan.** `internal/state/shortcut.go:23` marker pattern already accepts `//`; `:26-48` any-depth skips
   include `target`; `:50-56` `build` is skipped only at the root (#471); `:58-68` extension allowlist has no `.java`.
-- **Positioning.** `internal/bootstrap/templates.go:177` and `:287` list scanned extensions and name Rust only;
-  `:205`, `:256` give Go and Rust tool examples; `docs/adoption.md:20`, `:29`; `AGENTS.md:61`;
-  `openspec/specs/harness/spec.md:399`, `:597`, `:621`.
+- **Positioning.** `internal/bootstrap/templates.go:177,205,256,287`; `docs/adoption.md:20,29`; `AGENTS.md:61`;
+  `openspec/specs/harness/spec.md:399,597,621`; `internal/mutate/mutate.go:115` takes non-test `.go` only.
 - **Init and settings.** `internal/bootstrap/reviewrecord.go:70-79` `templateFiles` already reads team settings
   (`state.LoadSettings`) to vary templates; `internal/state/settings.go:31-40` `Settings` has no profile field;
   `internal/bootstrap/templates.go:479` `defaultTemplateFiles`; `cmd/ateam/main.go:692-712` init flags.
-- **Mutation.** `internal/mutate/mutate.go:115` rejects anything but non-test `.go`.
 - **OSH upstream.** `osh-core` tag `v2.0.5` = `15feef0e27` (2026-11-24): `common.gradle:3` `oshCoreVersion =
   '2.0.5'`, `:38-39` Java 17, `:88` JUnit 4.13; wrapper Gradle 8.10.2. `osh-node-dev-template@master`:
   `settings.gradle` `includeBuild include/osh-core`; `.gitmodules` tracks `master` for `osh-core` and `osh-addons`
@@ -31,9 +28,7 @@ GitHub API at the refs named.
 
 ## Goals / Non-Goals
 
-- Goals: Java repositories (Gradle or Maven) get debt scanning, test attribution and a mutation recipe; an
-  opted-in repository gets an agent skill that produces a building, tested OSH 2.0.5 driver without hardware.
-- Non-goals: as in `proposal.md`; also OSH Viewer / `osh-js` front-end work, which stays a JavaScript repository.
+As in `proposal.md`; OSH Viewer / `osh-js` work stays a JavaScript repository.
 
 ## Decisions
 
@@ -74,40 +69,52 @@ GitHub API at the refs named.
   the skill, and doctor cannot know it was wanted.
 - **(c) `ateam scaffold osh-driver` writing Java from embedded templates.** Deterministic, but ateam then owns Java
   source that must follow OSH API changes; the upstream template already does that job.
-- **Skill content (a):** clone `osh-node-dev-template`; `git -C include/osh-core fetch --tags && git checkout v2.0.5`
-  and commit the pin; `git submodule update --init` in every new worktree (submodule checkouts are per worktree);
-  copy `sensors/sensorhub-driver-template` to `sensors/sensorhub-driver-<name>`, rename package and descriptor, add
-  it to `settings.gradle`; a simulated output fed by a seeded generator on a configurable period; JUnit tests with
-  citations; verify with `./gradlew build` on JDK 17. `osh-addons` is left as the template has it and is not needed
-  by a driver that depends only on `sensorhub-core`.
+- **Skill content (a), every step checked against public `osh-node-dev-template@master` and `osh-core@v2.0.5`:**
+  1. Clone the template; `git -C include/osh-core checkout v2.0.5` and commit the pin; run
+     `git submodule update --init` in every new worktree (submodule checkouts are per worktree).
+  2. Move the wrapper to osh-core's Gradle: the template ships 7.3.3, `v2.0.5` uses 8.10.2
+     (`./gradlew wrapper --gradle-version 8.10.2`).
+  3. Copy `sensors/sensorhub-driver-template` to `sensors/sensorhub-driver-<name>`; rename package, Activator,
+     Descriptor, `META-INF/services` entry and the `osgi {}` `Bundle-Activator`. `settings.gradle` already includes
+     every `sensors/**/build.gradle`, so no edit there; replace the template's `implementation project(...)` line in
+     the root `build.gradle`; add a `dist/config/config.json` module entry whose `objClass` is the driver's Config
+     class, with a stable `id`. OSGi packaging stays as the template has it.
+  4. Simulated output from a seeded generator on a configurable period. Practices, restated in our words and each
+     verified against `v2.0.5` source before the skill cites it: create outputs and controls in `doInit`, never publish
+     there; `doStop` is null-safe and does not throw; sampling time is the first record field; every field has a
+     `definition`; the Descriptor overrides all its methods.
+  5. JUnit 4 tests, no hardware, each with a `// spec:` citation: init/start/stop/restart, the record schema, and a
+     published record awaited on a latch.
+  6. Verify with `./gradlew build` on JDK 17, recording its exit code directly (never through `| tail`).
+  7. Optional: Context7 `/opensensorhub/osh-core`, `/websites/opensensorhub` (`context-tooling-3`); `v2.0.5` wins.
+  `osh-addons` stays as the template has it; a `sensorhub-core`-only driver does not need it.
 
 ### D5. Java mutation evidence
 - **(a) PIT via the Gradle plugin `info.solidsoft.pitest` or `pitest-maven` (recommended).** PIT mutates bytecode in
   memory; the tree is untouched. Map `KILLED` → `detection`; `SURVIVED`, `NO_COVERAGE` → `survivor`; `NON_VIABLE` →
   `invalid`; `TIMED_OUT`, `MEMORY_ERROR`, `RUN_ERROR` → `inconclusive`. Cost: docs and a protocol line.
-- **(b) Extend `ateam mutate` to Java.** No `-overlay` equivalent exists for `javac`; it would need copy-and-build
-  orchestration per build tool.
+- **(b) Extend `ateam mutate` to Java.** No `-overlay` for `javac`; needs copy-and-build per build tool.
 
 ### D6. Proving the profile
 - **(a) Recorded manual run (recommended):** the implementer follows the skill into a scratch node outside this
   repository and records commands, JDK, exit codes and test counts in `tasks.md`.
-- **(b) CI job:** touches `.github/workflows/` (a gate file), adds JDK, network and minutes to every run.
-  Forecloses nothing to defer; add when OSH is bumped often.
+- **(b) CI job:** a gate-file change adding JDK, network and minutes to every run; add when OSH bumps often.
 
 ## Risks / Trade-offs
 
-- The OSGi `osgi {}` block in the driver `build.gradle` comes from OSH's own Gradle plugin; PIT's compatibility with it
-  is unproven until the D6 run. If PIT fails there, the guide says so and the evidence uses `inconclusive`.
-- `v2.0.5` is a tag without release notes; `master` already has one more commit.
-- Lexing Java without a parser can misread exotic code (unicode escapes `\u000a` inside comments). Fail closed
-  covers unterminated forms only; unicode escapes are a documented limit.
+- PIT with OSH's `osgi {}` Gradle plugin is unproven until D6; if it fails, the guide says so (`inconclusive`).
+- `v2.0.5` is a tag without release notes; `master` is already one commit ahead.
+- A lexer can misread unicode escapes (`\u000a`) in comments; fail-closed covers unterminated forms only.
 
 ## Migration Plan
 
-None required. Adopters with submodules see a one-time drop in `ateam state debt` counts; a repository without
-`profiles` gets byte-identical init output.
+None. Adopters with submodules see a one-time drop in debt counts; no `profiles` means unchanged init output.
 
 ## Open Questions
 
-- None needs an owner ruling beyond the decisions above. Toolchain on this machine: JDK 17 and 21, Maven and Yarn
-  were installed on the owner's instruction (2026-12-07), so D6 can run here.
+- **Owner ruling: OQ1.** The owner named two private reference repositories with OSH driver practices and skills.
+  This repository is public and they have no licence: the skill restates only practices public OSH sources confirm.
+  Recommended: (a) do not name them here; (b) name them as further reading once their owners agree.
+- **Owner ruling: OQ2.** Extra conventions from those references: per-test `Requirement:`/`Scenario:` comments
+  beside `// spec:`, a fixed sensor UID pattern, `autoStart` off by default, and a node-level smoke test against a
+  running node in D6. Recommended: none now; later changes can add each when a real driver needs it.
