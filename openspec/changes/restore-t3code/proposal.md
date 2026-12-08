@@ -1,5 +1,5 @@
 # Proposal: restore-t3code
-Approved-by:
+Approved-by: cam-s-hunt (2026-12-08) sha256:e07aa4e673d1
 
 ## Track
 

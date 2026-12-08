@@ -2,8 +2,7 @@
 
 ## 1. Approval
 
-- [ ] 1.1 Owner approves `proposal.md`, `design.md` and the spec deltas at the digest `task spec:queue` prints.
-  Hold: OPEN-Q proposal awaits owner approval
+- [x] 1.1 Owner approved `proposal.md`, `design.md` and the spec deltas at sha256:e07aa4e673d1 (2026-12-08), recommended options: "approve restore-t3code at sha256:e07aa4e673d1".
 
 ## 2. Implementation
 
