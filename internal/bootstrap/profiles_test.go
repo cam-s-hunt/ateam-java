@@ -88,6 +88,27 @@ func TestOSHProfileInitAndDoctor(t *testing.T) {
 		requireViolation(t, CheckParity(root), ".agents/skills/osh-node/SKILL.md: missing canonical skill")
 	})
 
+	// Dropping the profile leaves its skills loaded by every agent; doctor names each file and deletes none (#11).
+	t.Run("doctor reports skills left after the profile is dropped", func(t *testing.T) {
+		root := initWithProfileSettings(t, `{"version": 1, "profiles": ["osh"]}`)
+		before := oshFiles(t, root)
+		if err := os.WriteFile(filepath.Join(root, state.SettingsPath), []byte(`{"version": 1}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		v := CheckParity(root)
+		for _, s := range []string{"osh-driver", "osh-node", "osh-consys"} {
+			for _, rel := range []string{".agents/skills/" + s + "/SKILL.md", ".claude/skills/" + s + "/SKILL.md", ".gemini/commands/" + s + ".toml"} {
+				requireViolation(t, v, rel+": left over although .agents/ateam.json does not name the osh profile")
+			}
+		}
+		if len(v) != 9 {
+			t.Fatalf("got %d violations, want 9: %v", len(v), v)
+		}
+		if after := oshFiles(t, root); !reflect.DeepEqual(after, before) {
+			t.Fatalf("doctor changed files: before %v, after %v", before, after)
+		}
+	})
+
 	t.Run("doctor reports an unknown profile", func(t *testing.T) {
 		root := initWithProfileSettings(t, "")
 		if err := os.WriteFile(filepath.Join(root, state.SettingsPath), []byte(`{"version": 1, "profiles": ["nope"]}`), 0o644); err != nil {

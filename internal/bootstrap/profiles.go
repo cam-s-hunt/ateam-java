@@ -126,6 +126,30 @@ func t3Markers(aip bool) []t3Marker {
 	return out
 }
 
+// checkProfileSkills reports the skills of each profile root's settings do not name that are still installed (#11):
+// dropping a profile leaves its skills and adapters loaded by every agent, and expectedSkills stops checking them.
+// Like checkT3Profile it names the fix and deletes nothing. Unreadable settings are checkTeamSettings' report.
+func checkProfileSkills(root string) []string {
+	settings, _, err := state.LoadSettings(root)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, p := range slices.Sorted(maps.Keys(profileSkills)) {
+		if settings.HasProfile(p) {
+			continue
+		}
+		for _, skill := range profileSkills[p] {
+			for _, rel := range []string{".agents/skills/" + skill + "/SKILL.md", ".claude/skills/" + skill + "/SKILL.md", ".gemini/commands/" + skill + ".toml"} {
+				if _, err := os.Lstat(filepath.Join(root, filepath.FromSlash(rel))); err == nil {
+					out = append(out, fmt.Sprintf("%s: left over although %s does not name the %s profile; delete the %s skill and its adapters, or name the profile", rel, state.SettingsPath, p, skill))
+				}
+			}
+		}
+	}
+	return out
+}
+
 // checkT3Profile reports generated T3 content that disagrees with the t3code profile (#7): missing with the
 // profile on, left over with it off. It names the fix and changes nothing: an adopter's edited file or card
 // is theirs to replace or delete. Missing files and unreadable settings are other checks' reports.
