@@ -22,5 +22,6 @@
 
 ## 4. Verify and close
 
-- [ ] 4.1 `task verify` and `ateam doctor --check` green; evidence recorded here.
+- [x] 4.1 `task verify` and `ateam doctor --check` green; evidence recorded here.
+  Evidence: `task verify` exit 0 at `047a3f0` on a clean tree (after `npm ci` in `ui/`); `ateam doctor --check` exit 0, `"violations": []`.
 - [ ] 4.2 After the approving review record: apply the spec delta, archive this change in a document-only commit, and arm auto-merge.
