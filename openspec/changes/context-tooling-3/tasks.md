@@ -2,8 +2,7 @@
 
 ## 1. Approval
 
-- [ ] 1.1 Owner approves `proposal.md` and `design.md` at the digest `task spec:queue` prints, with a ruling on D4.
-  Hold: OPEN-Q proposal awaits owner approval
+- [x] 1.1 Owner approves `proposal.md` and `design.md`: Cameron S. Hunt, 2026-12-07, "I approve PRs 2 and 4", at sha256:7b8a3711f790; recommended options accepted, so D4 is (a): the Explore variable is omitted.
 
 ## 2. Generated settings
 
