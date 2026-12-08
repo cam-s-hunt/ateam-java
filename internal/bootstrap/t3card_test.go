@@ -107,6 +107,12 @@ func TestT3ProfileSwitchReportedByDoctor(t *testing.T) {
 					t.Errorf("doctor did not report %s missing its T3 text: %q", rel, got)
 				}
 			}
+			if want := mode == "default"; has(got, ".agents/skills/review-pr/SKILL.md: missing") != want {
+				t.Errorf("%s: review-pr note reported missing = %t, want %t: %q", mode, !want, want, got)
+			}
+			if n := countPrefix(got, ".agents/skills/coordinate/SKILL.md: missing"); n != 2 {
+				t.Errorf("coordinate: %d missing T3 clauses reported, want 2 (detection rule and launch clause): %q", n, got)
+			}
 			if !slices.Contains(CheckParity(root), got[0]) {
 				t.Errorf("CheckParity does not carry the T3 profile report %q", got[0])
 			}
@@ -114,6 +120,42 @@ func TestT3ProfileSwitchReportedByDoctor(t *testing.T) {
 			if got := checkT3Profile(root); len(got) != 0 {
 				t.Errorf("after init --force: %q, want none", got)
 			}
+		})
+		// The "edit it by hand" path: repairing only part of what applyT3Profile removes leaves a report
+		// for each clause still there, and finishing the edit clears doctor (#7, round 5).
+		t.Run(mode+"-on-to-off-by-hand", func(t *testing.T) {
+			root, _ := initWith(t, policy, t3Settings)
+			writeTeamSettings(t, root, off)
+			edit := func(rel, old string) {
+				t.Helper()
+				text := readRel(t, root, rel)
+				if !strings.Contains(text, old) {
+					t.Fatalf("%s lacks %q", rel, old)
+				}
+				writeRel(t, root, rel, strings.Replace(text, old, "", 1))
+			}
+			edit(".agents/skills/pickup/SKILL.md", "\n\n"+t3CardParagraph("Pickup", "../handoff/t3-card.html"))
+			edit(".agents/skills/handoff/SKILL.md", "\n\n"+t3CardParagraph("Handoff", "t3-card.html"))
+			edit(".agents/protocol.md", t3ClaimClause)
+			edit(".agents/skills/coordinate/SKILL.md", t3SkillClauses[".agents/skills/coordinate/SKILL.md"][1])
+			if err := os.Remove(filepath.Join(root, t3CardPath)); err != nil {
+				t.Fatal(err)
+			}
+			got := checkT3Profile(root)
+			if !has(got, ".agents/skills/coordinate/SKILL.md: still has the T3 clause \"T3 Code `t3_thread_launch`") {
+				t.Errorf("partial repair: coordinate launch clause not reported: %q", got)
+			}
+			if want := mode == "default"; has(got, ".agents/skills/review-pr/SKILL.md: still has") != want {
+				t.Errorf("%s partial repair: review-pr note reported = %t, want %t: %q", mode, !want, want, got)
+			}
+			edit(".agents/skills/coordinate/SKILL.md", t3SkillClauses[".agents/skills/coordinate/SKILL.md"][0])
+			if mode == "default" {
+				edit(".agents/skills/review-pr/SKILL.md", t3SkillClauses[".agents/skills/review-pr/SKILL.md"][0])
+			}
+			if got := checkT3Profile(root); len(got) != 0 {
+				t.Errorf("after the full hand edit: %q, want none", got)
+			}
+			scanNoT3(t, root)
 		})
 		t.Run(mode+"-on-to-off", func(t *testing.T) {
 			root, _ := initWith(t, policy, t3Settings)
@@ -143,6 +185,16 @@ func TestT3ProfileSwitchReportedByDoctor(t *testing.T) {
 			t.Errorf("%s: %q, want none", mode, got)
 		}
 	}
+}
+
+func countPrefix(got []string, prefix string) int {
+	n := 0
+	for _, v := range got {
+		if strings.HasPrefix(v, prefix) {
+			n++
+		}
+	}
+	return n
 }
 
 // scanNoT3 fails for any file under root that names T3 Code.

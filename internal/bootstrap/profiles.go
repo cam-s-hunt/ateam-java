@@ -5,10 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
+	"github.com/c360studio/ateam/internal/review"
 	"github.com/c360studio/ateam/internal/state"
 )
 
@@ -98,14 +101,29 @@ var t3SkillClauses = map[string][]string{
 	".agents/skills/review-pr/SKILL.md": {"; T3 Code reads yours from the environment"},
 }
 
-// t3Markers are what applyT3Profile adds or removes in each generated file, one fragment per file. Changing
-// the profile does not rewrite files init already wrote (it preserves them, as for merge_method), so doctor
-// compares them with the profile; t3CardPath is checked by its presence.
-var t3Markers = []struct{ rel, marker, what string }{
-	{".agents/skills/pickup/SKILL.md", t3CardCondition, "the T3 card paragraph"},
-	{".agents/skills/handoff/SKILL.md", t3CardCondition, "the T3 card paragraph"},
-	{".agents/protocol.md", "T3's worktree mode", "the Claim step's T3 sentence"},
-	{".agents/skills/coordinate/SKILL.md", "`t3code` when `T3CODE_THREAD_ID` is set", "the T3 detection rule"},
+type t3Marker struct{ rel, marker, what string }
+
+// t3Markers are everything applyT3Profile removes, so doctor and init cannot drift apart: the card
+// paragraphs, the Claim sentence (by the fragment this repository's own wording shares with the template),
+// and every t3SkillClauses entry. Changing the profile does not rewrite files init already wrote (it
+// preserves them, as for merge_method), so doctor compares them with the profile; t3CardPath is checked by
+// its presence. aip leaves out what the AIP variant of a file never carries (review-pr's T3 note).
+func t3Markers(aip bool) []t3Marker {
+	out := []t3Marker{
+		{".agents/skills/pickup/SKILL.md", t3CardCondition, "the T3 card paragraph"},
+		{".agents/skills/handoff/SKILL.md", t3CardCondition, "the T3 card paragraph"},
+		{".agents/protocol.md", "T3's worktree mode", "the Claim step's T3 sentence"},
+	}
+	for _, rel := range slices.Sorted(maps.Keys(t3SkillClauses)) {
+		if aip && rel == ".agents/skills/review-pr/SKILL.md" {
+			continue
+		}
+		for _, c := range t3SkillClauses[rel] {
+			c = strings.TrimLeft(c, ",; ")
+			out = append(out, t3Marker{rel, strings.TrimSpace(c), fmt.Sprintf("the T3 clause %q", c)})
+		}
+	}
+	return out
 }
 
 // checkT3Profile reports generated T3 content that disagrees with the t3code profile (#7): missing with the
@@ -117,9 +135,13 @@ func checkT3Profile(root string) []string {
 		return nil
 	}
 	on := settings.HasProfile(state.ProfileT3Code)
+	record, err := policyReviewRecord(root)
+	if err != nil {
+		return nil // checkReviewSetup reports an unreadable policy
+	}
 	const fix = "; run `ateam init --force`, which backs up each differing file before replacing it, or edit it by hand"
 	var out []string
-	for _, m := range t3Markers {
+	for _, m := range t3Markers(record == review.RecordAIP) {
 		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(m.rel)))
 		if err != nil {
 			continue
