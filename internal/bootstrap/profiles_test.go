@@ -2,10 +2,13 @@ package bootstrap
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -140,5 +143,50 @@ func TestProfileSkillsMatchEmbeddedDirectories(t *testing.T) {
 		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("profile %s: embedded %v, listed %v", p, got, want)
 		}
+	}
+}
+
+// withheldTokens are SHA-256 prefixes of names the osh skills must never contain: the owner's private reference
+// repositories, their organisations, package servers, planning method and reviewer personas (java-osh-1 OQ1).
+// Only hashes are kept, so this public test does not itself name them.
+var withheldTokens = map[string]bool{
+	"67e603f4a2afeeac": true,
+	"7359b355003af42a": true,
+	"551fa2a034314198": true,
+	"add05ffc8513c099": true,
+	"527b478a4b0fe83e": true,
+	"5d44df4f70673f24": true,
+	"4cb520700a736a67": true,
+	"c512ca0c5c1e71be": true,
+	"a8261baa34930f15": true,
+	"f0d9991c5e47e0d2": true,
+}
+
+// spec: harness / OpenSensorHub driver profile
+func TestOSHSkillsPinVersionAndWithholdPrivateNames(t *testing.T) {
+	files := map[string]string{}
+	addProfileFiles(files, []string{"osh"})
+	ruleID := regexp.MustCompile(`OSH-[A-Z]{3}-[0-9]`)
+	word := regexp.MustCompile(`[a-z0-9]+(?:-[a-z0-9]+)*`)
+	for rel, text := range files {
+		if ruleID.MatchString(text) {
+			t.Errorf("%s: contains a withheld rule ID", rel)
+		}
+		lower := strings.ToLower(text)
+		for _, w := range word.FindAllString(lower, -1) {
+			sum := sha256.Sum256([]byte(w))
+			if withheldTokens[hex.EncodeToString(sum[:])[:16]] {
+				t.Errorf("%s: contains a withheld name", rel)
+			}
+		}
+	}
+	node := files[".agents/skills/osh-node/SKILL.md"]
+	for _, want := range []string{"v2.0.5", "8.10.2", "git submodule update --init", "build.gradle", "dist/config/config.json", "sensors/"} {
+		if !strings.Contains(node, want) {
+			t.Errorf("osh-node SKILL.md does not mention %q", want)
+		}
+	}
+	if driver := files[".agents/skills/osh-driver/SKILL.md"]; !strings.Contains(driver, "// spec:") {
+		t.Error("osh-driver SKILL.md does not show a // spec: test citation")
 	}
 }
