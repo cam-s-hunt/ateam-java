@@ -3,9 +3,7 @@
 ## Purpose
 
 Defines the behavioral contract for `ateam`: universal CLI lifecycle hooks across Claude Code, Codex CLI, and Gemini CLI, the 2-tool low-tax MCP server (`ateam_state`, `ateam_task`), OpenSpec queue and `Hold:` validation (`spec:queue` and `spec:check`), dual-forge state synchronization (**GitHub** and **Gitea**), and `// shortcut:` debt scanning.
-
 ## Requirements
-
 ### Requirement: Lifecycle hook normalization under 10ms
 
 `ateam hook` SHALL normalize lifecycle events (`session-start`, `before-prompt`, `pre-compact`, `turn-end`) from Claude Code (`SessionStart`, `UserPromptSubmit`, `PreCompact`, `Stop`), Codex CLI (`SessionStart`, `UserPromptSubmit`, `PreCompact`, `Stop`), Gemini CLI (`SessionStart`, `BeforeAgent`, `PreCompress`, `AfterAgent`), and Antigravity (`SessionStart`, `PreInvocation`, `Stop`) over JSON stdio in under 10ms using cached `.ateam/state.json`.
@@ -682,11 +680,11 @@ ATeam initialization SHALL scaffold the context and compaction defaults specifie
 #### Scenario: Newly initialized repository context limits
 
 - **WHEN** `ateam init` creates `.claude/settings.json`, `.codex/config.toml`, and `.gemini/settings.json` in a repository without pre-existing client configs
-- **THEN** `.claude/settings.json` sets `autoCompactWindow` to `500000`, `.codex/config.toml` sets top-level `model_context_window = 500000` and `model_auto_compact_token_limit = 450000`, and `.gemini/settings.json` sets `model.chatCompression.contextPercentageThreshold` to `0.5`
+- **THEN** `.claude/settings.json` sets `autoCompactWindow` to `500000` and `env.ENABLE_TOOL_SEARCH` to `"true"`, `.codex/config.toml` sets top-level `model_context_window = 500000` and `model_auto_compact_token_limit = 450000`, and `.gemini/settings.json` sets `model.chatCompression.contextPercentageThreshold` to `0.5`
 
 #### Scenario: Invalid configured context limit rejected by parity check
 
-- **WHEN** a project client configuration specifies a non-positive or out-of-range context limit (such as `autoCompactWindow < 100000` or `> 1000000`, `model_auto_compact_token_limit > model_context_window`, or `contextPercentageThreshold` outside `(0, 1]`)
+- **WHEN** a project client configuration specifies a non-positive or out-of-range context limit (such as `autoCompactWindow < 100000` or `> 1000000`, `model_auto_compact_token_limit > model_context_window`, `contextPercentageThreshold` outside `(0, 1]`, or `env.ENABLE_TOOL_SEARCH` other than `true`, `false`, `auto` or `auto:N` with integer N from 0 to 100)
 - **THEN** `CheckParity` reports a violation naming the file and field
 
 ### Requirement: Merge gate and CI workflow enforcement
@@ -2326,3 +2324,18 @@ Every `ateam` command and subcommand SHALL print its usage and exit 0 on `-h`, `
 
 - **WHEN** `-C` has no value, or names a path that does not exist or is not a directory
 - **THEN** `ateam` exits 2 with a message naming the path and runs no command
+
+### Requirement: Context-reduction tooling guidance
+
+The documentation SHALL state, for each context-reduction tool and Claude Code setting the owner has reviewed, whether ATeam generates it, documents it as a per-person opt-in, or does not adopt it, with the reason. `ateam init` SHALL NOT install third-party tools, edit user-scope agent settings, or write a variable that project settings ignore or that has no effect on the models ATeam's review tiers list.
+
+#### Scenario: Per-person opt-ins
+
+- **WHEN** a reader looks up Code Mode, rtk or Context7
+- **THEN** the guide shows the user-scope setup, its limits, and the version it was checked against, and no generated project file sets it
+
+#### Scenario: Omitted settings
+
+- **WHEN** a reader looks up the adaptive-thinking switch, the LSP-tool switch, the Explore variable or gortex
+- **THEN** the guide names it as not adopted and gives the reason
+
