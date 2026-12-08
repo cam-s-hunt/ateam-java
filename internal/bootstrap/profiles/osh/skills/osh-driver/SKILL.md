@@ -139,6 +139,9 @@ reports the filter's status, and a failed build reads as passing. Then run `atea
 `ateam state spec-check`. Node wiring, the run and the smoke test belong to the `osh-node` skill; proving each
 output through the API belongs to the `osh-consys` skill. A unit build alone does not prove the driver loads.
 
+In a node cloned from the template, remove or replace `sensors/sensorhub-driver-template` (and its lines in the root
+`build.gradle` and `tools/sensorhub-test`): its tests cite no spec, so `ateam test-spec` fails on them.
+
 ## 10. Review Against the Checklist
 
 Before handoff, walk the automated checks, judgment items and red flags in

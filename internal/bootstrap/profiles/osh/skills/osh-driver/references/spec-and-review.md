@@ -32,6 +32,24 @@ Requirements each capability usually needs. Adapt the titles, and mark any you l
 - **node-verification:** System is registered; One datastream per output; Observations are live; Failures are
   visible; Data persists (only when a database is configured).
 
+## Spec file skeleton
+
+Each capability is one file, `openspec/specs/<capability>/spec.md` (in a change: `specs/<capability>/spec.md`
+under `## ADDED Requirements`):
+
+```markdown
+# <capability> Specification
+
+## Purpose
+
+One or two sentences on what an operator or client can rely on.
+
+## Requirements
+
+### Requirement: <title>
+...
+```
+
 ## Requirement format
 
 ateam uses OpenSpec's format: `### Requirement: <title>` with one behaviour stated with SHALL or MUST, then one or

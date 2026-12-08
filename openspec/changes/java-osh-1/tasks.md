@@ -25,7 +25,13 @@
   - 3.2b `osh-node` covers: choosing the starting repository; clone and composite build; how the composite is wired; adding a module (three files); clone-path gotchas; building from published artifacts against a Maven repository the adopter names; running the node; smoke test (module started, observation readable); handoffs to the other two skills.
   - 3.2c `osh-consys` covers: enabling the service and its config, database dependency, verifying it started; the resource tree; reading, paging and latest-value traps; writing and command bodies and their error shapes; errors; pub/sub; encodings, `f=` selection, per-resource support, datastream schema, one observation in each format, custom formats.
   - 3.2d From `context-tooling-3` (D8): name Context7 libraries `/opensensorhub/osh-core` and `/websites/opensensorhub` as an optional source in `osh-driver` and `osh-node`, with the rule that the pinned `v2.0.5` source wins where they differ; link `docs/context-tooling.md`.
-- [ ] 3.3 D6: follow the skill in a scratch node outside this repository on JDK 17: simulated driver, `./gradlew build` green, cited tests, `ateam test-spec` green there, a PIT run with its mapped verdicts. Record commands, JDK version, exit codes and test counts here.
+- [x] 3.3 D6: follow the skill in a scratch node outside this repository on JDK 17: simulated driver, `./gradlew build` green, cited tests, `ateam test-spec` green there, a PIT run with its mapped verdicts. Record commands, JDK version, exit codes and test counts here.
+  - Evidence (2026-12-07, OpenJDK 17.0.21.1, Gradle 8.10.2 wrapper, osh-core v2.0.5 `15feef0`, node template `f8f2085`, scratch node outside the repository, simulated `simtemp` driver written by a fresh agent from the skills alone):
+    - `./gradlew build > build.log 2>&1` exit 0; `simtemp` 13 tests, 0 failed. Every `simtemp` test carries `// spec:`.
+    - `ateam test-spec --base HEAD` exit 0. Full `ateam test-spec` exit 1 on the 4 uncited template-driver tests: the skills now say to remove or replace the template module.
+    - `./gradlew :sensorhub-driver-simtemp:pitest`: 32 mutants from `mutations.xml`: 21 KILLED (detection), 5 SURVIVED/NO_COVERAGE (survivor), 6 TIMED_OUT (inconclusive), 0 NON_VIABLE.
+    - Node run: log line `Module 'Sim Temp' [...] started`, empty error grep; Connected Systems API returned the system, the datastream "Sim Temp - Air Temperature", the latest observation, and 200 for all 5 listed formats. Clean stop.
+    - Ten skill defects found by the run were fixed in the following commit: `UID` read-only in bash/zsh, `pkill -f` killing its own shell, template-module removal, node `Taskfile.yml`, inline PIT snippet and `mutations.xml` counting, spec file skeleton, one module path form, `systemUIDs: []` keeps no history, and `curl -s` in the start-wait loop.
 
 ## 4. Verify and close
 

@@ -210,8 +210,8 @@ Run this after the node starts the driver (`osh-node`). Record each command and 
 `f=json`, every list has an `items` array; with `f=geojson`, a feature list uses `features` instead.
 
 ```bash
-UID=urn:example:sensor:pump-01; OUT=waterLevel
-SYS=$(curl -s "$OSH_API/systems?uid=$UID&f=json" | jq -r '.items[0].id')
+SYS_UID=urn:example:sensor:pump-01; OUT=waterLevel   # not UID: bash and zsh make it read-only
+SYS=$(curl -s "$OSH_API/systems?uid=$SYS_UID&f=json" | jq -r '.items[0].id')
 DS=$(curl -s "$OSH_API/systems/$SYS/datastreams?f=json" \
   | jq -r --arg o "$OUT" '[.items[] | select(.outputName == $o)][-1].id')
 curl -s "$OSH_API/datastreams/$DS?f=json" | jq '{name, outputName, formats}'

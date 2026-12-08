@@ -14,8 +14,31 @@ protected methods. They run in `./gradlew :sensorhub-driver-<driver>:build` and 
 - A test sensor has no hub: registration is skipped, and `getParentHub()` throws. Keep hub calls out of code a
   test runs, or guard them with `hasParentHub()`.
 - `stop()` the sensor in `@After`, even when the test failed, so no reader thread outlives the test.
-- Non-trivial parsing and state logic needs a test that can fail. Show it with a mutation run: ateam's Java guide
-  uses PIT (`./gradlew pitest` with the `info.solidsoft.pitest` plugin) and reports `KILLED` as `detection`.
+- Non-trivial parsing and state logic needs a test that can fail. Show it with a PIT mutation run (below).
+
+## Mutation run with PIT
+
+Add to the driver module's `build.gradle`:
+
+```groovy
+plugins { id 'info.solidsoft.pitest' version '1.19.0' }
+
+pitest {
+    pitestVersion = '1.30.2'
+    targetClasses = ['com.example.thermo.*']
+    outputFormats = ['XML', 'HTML']
+    timestampedReports = false
+}
+```
+
+Run `./gradlew :sensorhub-driver-<driver>:pitest`. Count statuses from `build/reports/pitest/mutations.xml`, not the
+console: its "Killed" count includes `TIMED_OUT`. Report them in ateam's words: `KILLED` is `detection`;
+`SURVIVED` and `NO_COVERAGE` are `survivor`; `NON_VIABLE` is `invalid`; `TIMED_OUT`, `MEMORY_ERROR` and
+`RUN_ERROR` are `inconclusive`.
+
+```bash
+grep -o 'status="[A-Z_]*"' build/reports/pitest/mutations.xml | sort | uniq -c
+```
 
 ## A seam for the device
 

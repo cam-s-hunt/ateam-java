@@ -56,7 +56,7 @@ Rules after the pin:
 
 A module reaches a running node only when all three are true. The build does not warn when the third is missing.
 
-1. **Included.** Put the module at `sensors/<group>/sensorhub-driver-foo/build.gradle` (or under `processing/`). The `sensors/` scan includes it as `:sensorhub-driver-foo`.
+1. **Included.** Put the module at `sensors/sensorhub-driver-foo/build.gradle` (or under `processing/`). The `sensors/` scan includes it as `:sensorhub-driver-foo`.
 2. **Packaged.** Add `implementation project(':sensorhub-driver-foo')` to the root `build.gradle`, beside `:sensorhub-driver-template`. Without it the module compiles, but its jar is not in the zip's `lib/`.
 3. **Configured.** Add an entry to `dist/config/config.json`. The file is a top-level JSON array.
 
@@ -111,6 +111,9 @@ verify:
 
 The second line fails the gate when the submodule drifts off the pin.
 
+- `ateam init` does not write a `Taskfile.yml`. The node repository needs its own, with the `verify` task above.
+- The template driver's tests carry no `// spec:` line, so `ateam test-spec` fails on them. Remove the template module (`sensors/sensorhub-driver-template`, its `implementation project(...)` line in the root `build.gradle`, and the `tools/sensorhub-test` dependency on it), or replace it with your driver.
+
 ## 7. Build from published artifacts (optional)
 
 Use this only when a Maven repository that you name serves every artifact the node needs at `2.0.5`. Neither group is on Maven Central: osh-core publishes `org.sensorhub` modules, and its `lib-ogc` libraries publish as `org.vast.opengis`. The repository must serve both groups. The project, its gotchas, and how to fill such a repository from source are in [published-artifacts.md](references/published-artifacts.md).
@@ -123,8 +126,8 @@ cd build/distributions && unzip -q osh-node-0.0.0.zip && cd osh-node-0.0.0
 ```
 
 - `launch.sh` runs `org.sensorhub.impl.SensorHub ./config/config.json ./db` with `-cp "lib/*"`, `-Dlogback.configurationFile=./config/logback.xml` and `-Djava.system.class.loader=org.sensorhub.utils.NativeClassLoader`. Keep the class loader flag; it loads native libraries. All paths are relative, so start it from the unzipped folder.
-- `launch.sh` does not `exec` java. Stopping the shell job leaves the JVM running. Stop the java process (`pkill -f org.sensorhub.impl.SensorHub` when it is the only node on the host).
-- Configuration: `config/config.json` (copied from `dist/config/`). Module state: `./db/<moduleId>/`. Logs: the console, `.moduledata/log.txt`, and `.moduledata/<moduleId>/log.txt`. The H2 database in the template config is `data.dat`. Delete `db/`, `.moduledata/` and `data.dat` between test runs.
+- `launch.sh` does not `exec` java. Stopping the shell job leaves the JVM running. Stop the java process by its own PID: `pgrep -f '^java .*org\.sensorhub\.impl\.SensorHub'` finds it. A bare `pkill -f org.sensorhub.impl.SensorHub` also matches, and kills, the shell that runs it. Run `./gradlew --stop` from the repository when you are done, so no Gradle daemon outlives the session.
+- Configuration: `config/config.json` (copied from `dist/config/`). Module state: `./db/<moduleId>/`. Logs: the console, `.moduledata/log.txt`, and `.moduledata/<moduleId>/log.txt`. The H2 database in the template config is `data.dat`. Its `systemUIDs: []` keeps no history for any system: add your driver's UID (or a `*` pattern) before you expect stored observations. Delete `db/`, `.moduledata/` and `data.dat` between test runs.
 - The HTTP port is the `httpPort` of the `org.sensorhub.impl.service.HttpServer` entry: 8181 in the template. The class default, 8080, applies only when the key is absent.
 - URLs: `http://localhost:<port>/sensorhub/admin` (Admin UI; template users `admin`/`admin`) and `http://localhost:<port>/sensorhub/api` (Connected Systems API). Change the default passwords before the node leaves your machine.
 
@@ -133,7 +136,7 @@ cd build/distributions && unzip -q osh-node-0.0.0.zip && cd osh-node-0.0.0
 ```bash
 PORT=$(jq -r '.[] | select(.moduleClass == "org.sensorhub.impl.service.HttpServer") | .httpPort' config/config.json)
 BASE="http://localhost:$PORT/sensorhub/api"
-for i in $(seq 60); do curl -fsS -o /dev/null "$BASE" && break; sleep 1; done
+for i in $(seq 60); do curl -s -o /dev/null "$BASE" && break; sleep 1; done   # -s: a refused connection is expected while it starts
 grep -F "Module 'Foo Sensor' [8d1c2f0e-2b7a-4e55-9a51-3c0d7e6f1a42] started" node.log
 grep -E "Cannot (load|initialize|start) module|Error in module" node.log   # MUST print nothing
 curl -fsS "$BASE/datastreams?system=<system-uid>&f=json"
