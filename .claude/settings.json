@@ -1,5 +1,12 @@
 {
   "autoCompactWindow": 500000,
+  "env": {
+    "ENABLE_TOOL_SEARCH": "true"
+  },
+  "enabledPlugins": {
+    "gopls-lsp@claude-plugins-official": true,
+    "typescript-lsp@claude-plugins-official": true
+  },
   "hooks": {
     "SessionStart": [
       {

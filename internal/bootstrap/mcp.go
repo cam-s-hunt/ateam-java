@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/pelletier/go-toml/v2"
@@ -182,6 +183,13 @@ func checkContextConfigs(root string) []string {
 					out = append(out, ".claude/settings.json: autoCompactWindow must be an integer between 100000 and 1000000")
 				}
 			}
+			if env, ok := raw["env"].(map[string]any); ok {
+				if val, ok := env["ENABLE_TOOL_SEARCH"]; ok {
+					if s, ok := val.(string); !ok || !validToolSearch(s) {
+						out = append(out, ".claude/settings.json: env.ENABLE_TOOL_SEARCH must be true, false, auto or auto:N (0-100)")
+					}
+				}
+			}
 		}
 	}
 	if data, err := os.ReadFile(filepath.Join(root, ".codex/config.toml")); err == nil {
@@ -211,4 +219,20 @@ func checkContextConfigs(root string) []string {
 		}
 	}
 	return out
+}
+
+// validToolSearch accepts the values Claude Code documents for ENABLE_TOOL_SEARCH: true, false, auto, or auto:N with
+// N a percentage of the context window. Any other value is undocumented, so a committed typo would leave the team
+// unsure whether tool search is on.
+func validToolSearch(s string) bool {
+	switch s {
+	case "true", "false", "auto":
+		return true
+	}
+	n, ok := strings.CutPrefix(s, "auto:")
+	if !ok || n == "" || strings.Trim(n, "0123456789") != "" {
+		return false
+	}
+	v, err := strconv.Atoi(n)
+	return err == nil && v <= 100
 }
