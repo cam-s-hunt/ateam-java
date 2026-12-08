@@ -11,7 +11,7 @@
 - [x] 2.2 `docs/hosts.md`: keep upstream's support table and the Enjoy agy note, restore the T3 mentions, and add a T3 Code row. Accept: no conflict markers; the Definition of Done diff check.
 - [x] 2.3 Detection mutation (`cmd/ateam/reviewlaunch.go:66`): `task mutate:check` with the `T3CODE_THREAD_ID` case removed. Accept: `detection`. Done: `TestDetectHost/t3code` and `t3code-over-herdr-cli` failed on the mutant, after-run passed.
 - [x] 2.4 Spec deltas (`specs/harness/spec.md`, `specs/model-review/spec.md`) taken from the reverted main specs; the T3 card tests cite `harness / T3 Code in-thread confidence card`, which resolves in this change now and in the main spec after archive. Accept: `task spec:check`, `task test:spec`.
-- [ ] 2.5 `task verify` and `ateam doctor --check`.
+- [x] 2.5 `task verify` and `ateam doctor --check`. Done at 72ee7db: `task verify` exit 0; doctor 0 violations (warnings: stale local binary and MCP process, shared forge token). Definition of Done diff vs `602595a^`: only README/adoption lines from upstream #719/#720 and #4, the #4 Tool Search lines in `internal/bootstrap/templates.go`, the support table plus T3 row, and the 2.4 citation change.
 
 ## 3. Close
 
