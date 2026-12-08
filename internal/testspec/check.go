@@ -73,8 +73,8 @@ func BuildOutput(dir string) bool {
 	return false
 }
 
-// Submodules returns the slash-separated paths that root's .gitmodules sets as submodule.<name>.path. Those checkouts
-// are code the repository does not own (an OpenSensorHub node vendors osh-core this way), so their tests and
+// Submodules returns the slash-separated paths that root's .gitmodules sets as submodule.<name>.path and that hold a
+// .git entry, that is, checked-out submodules. Those checkouts are code the repository does not own (an OpenSensorHub node vendors osh-core this way), so their tests and
 // shortcuts are not the repository's. A missing or unreadable file means no submodules. The file is read with git's
 // config syntax (gitmodulePaths) rather than by running git, so the debt scan in the hook stays within its budget.
 func Submodules(root string) map[string]bool {
@@ -84,9 +84,16 @@ func Submodules(root string) map[string]bool {
 		return paths
 	}
 	for _, value := range gitmodulePaths(string(data)) {
-		if value != "" {
-			paths[filepath.ToSlash(filepath.Clean(value))] = true
+		rel := filepath.Clean(filepath.FromSlash(value))
+		if value == "" || rel == "." || !filepath.IsLocal(rel) {
+			continue // the root itself, or an absolute or root-escaping entry, is no submodule of this repository
 		}
+		// .gitmodules is text any commit can edit, so a listed folder counts only when it holds the .git entry git
+		// writes into each submodule checkout; git cannot commit one, so a pull request cannot fake it (#11).
+		if _, err := os.Lstat(filepath.Join(root, rel, ".git")); err != nil {
+			continue
+		}
+		paths[filepath.ToSlash(rel)] = true
 	}
 	return paths
 }

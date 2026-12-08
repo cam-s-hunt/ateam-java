@@ -2,6 +2,7 @@ package testspec
 
 import (
 	"context"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -116,20 +117,73 @@ func TestJavaSelectionAndAttachment(t *testing.T) {
 	}
 }
 
+// Forms javac compiles as tests must stay visible: a lone CR ends a // comment (JLS 3.4), and identifier-ignorable
+// characters vanish from an annotation name. Wrong behavior: the comment swallows the next line, or @Te<U+200C>st
+// reads as two tokens, and an uncited test passes (#11).
+// spec: test-attribution / Java line terminators and identifiers
+func TestJavaLineTerminatorsAndIgnorables(t *testing.T) {
+	cases := []struct {
+		name, src string
+		want      []declaration
+	}{
+		{"lone CR ends a line comment", "// note\r@Test\rvoid hidden() {}\r",
+			[]declaration{{File: "X.java", Line: 3, End: 3, Start: 2, Name: "hidden", Comments: []comment{{1, "// note"}}}}},
+		{"CRLF counts one line", "// note\r\n@Test\r\nvoid crlf() {}\r\n",
+			[]declaration{{File: "X.java", Line: 3, End: 3, Start: 2, Name: "crlf", Comments: []comment{{1, "// note"}}}}},
+		{"format character inside the name", "@Te\u200cst\nvoid zw() {}\n",
+			[]declaration{{File: "X.java", Line: 2, End: 2, Start: 1, Name: "zw"}}},
+		{"control character inside the name", "@Tes\x01t\nvoid ctl() {}\n",
+			[]declaration{{File: "X.java", Line: 2, End: 2, Start: 1, Name: "ctl"}}},
+		{"format character inside the method name", "@Test\nvoid a\u200db() {}\n",
+			[]declaration{{File: "X.java", Line: 2, End: 2, Start: 1, Name: "ab"}}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := scanJavaSource("X.java", []byte(tc.src)); !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("got  %+v\nwant %+v", got, tc.want)
+			}
+		})
+	}
+}
+
+// A long run of comments above one test attaches in source order. The adversarial review measured 16,000
+// Javadoc comments scanning quadratically while each was prepended by copying; collecting bottom-up and reversing
+// once keeps it linear, and the order must survive that.
+// spec: test-attribution / Java test declarations
+func TestJavaLongCommentRunKeepsOrder(t *testing.T) {
+	const n = 16000
+	var b strings.Builder
+	for i := range n {
+		fmt.Fprintf(&b, "/** c%d */\n", i)
+	}
+	b.WriteString("@Test\nvoid t() {}\n")
+	got := scanJavaSource("X.java", []byte(b.String()))
+	if len(got) != 1 || len(got[0].Comments) != n {
+		t.Fatalf("got %d declarations, want 1 with %d comments", len(got), n)
+	}
+	if first, last := got[0].Comments[0], got[0].Comments[n-1]; first != (comment{1, "/** c0 */"}) || last != (comment{n, fmt.Sprintf("/** c%d */", n-1)}) {
+		t.Fatalf("comments out of order: first %+v, last %+v", first, last)
+	}
+}
+
 // spec: test-attribution / Java test declarations
 func TestJavaFailsClosed(t *testing.T) {
 	for name, tc := range map[string]struct{ src, want string }{
-		"unterminated text block":     {"class A {\n  String s = \"\"\"\n    open\n}\n", "parse Java: unterminated text block"},
-		"unterminated string":         {"class A { String s = \"open; }\n", "parse Java: unterminated string"},
-		"unterminated char":           {"class A { char c = 'x; }\n", "parse Java: unterminated character literal"},
-		"unclosed block comment":      {"/* open\nclass A {}\n", "parse Java: unterminated block comment"},
-		"unbalanced braces":           {"class A {}\n}\n", "parse Java: unbalanced closing brace"},
-		"unclosed brace":              {"class A {\n", "parse Java: unclosed brace"},
-		"annotation on a field":       {"class A {\n  @Test\n  int x = 1;\n}\n", "test annotation is not on a method"},
-		"annotation on a class":       {"@Test\npublic class A {}\n", "test annotation is not on a method"},
-		"annotation at EOF":           {"@Test\n", "test annotation is not on a method"},
-		"abstract test method":        {"abstract class A {\n  @Test\n  abstract void t();\n}\n", "t: test method has no body"},
-		"unterminated annotation arg": {"@Test(timeout = 5\nvoid t() {}\n", "parse Java: unterminated annotation"},
+		"unterminated text block":   {"class A {\n  String s = \"\"\"\n    open\n}\n", "parse Java: unterminated text block"},
+		"unterminated string":       {"class A { String s = \"open; }\n", "parse Java: unterminated string"},
+		"string split by a lone CR": {"class A { String s = \"a\rb\"; }\n", "parse Java: unterminated string"},
+		// Each closes on the next line, so only the newline rule rejects it, not reaching EOF (#11).
+		"string closed on the next line": {"class A { String s = \"a\nb\"; }\n", "parse Java: unterminated string"},
+		"char closed on the next line":   {"class A { char c = '\n'; }\n", "parse Java: unterminated character literal"},
+		"unterminated char":              {"class A { char c = 'x; }\n", "parse Java: unterminated character literal"},
+		"unclosed block comment":         {"/* open\nclass A {}\n", "parse Java: unterminated block comment"},
+		"unbalanced braces":              {"class A {}\n}\n", "parse Java: unbalanced closing brace"},
+		"unclosed brace":                 {"class A {\n", "parse Java: unclosed brace"},
+		"annotation on a field":          {"class A {\n  @Test\n  int x = 1;\n}\n", "test annotation is not on a method"},
+		"annotation on a class":          {"@Test\npublic class A {}\n", "test annotation is not on a method"},
+		"annotation at EOF":              {"@Test\n", "test annotation is not on a method"},
+		"abstract test method":           {"abstract class A {\n  @Test\n  abstract void t();\n}\n", "t: test method has no body"},
+		"unterminated annotation arg":    {"@Test(timeout = 5\nvoid t() {}\n", "parse Java: unterminated annotation"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got := scanJavaSource("X.java", []byte(tc.src))
@@ -153,6 +207,19 @@ func FuzzJavaLexer(f *testing.F) {
 			if d.Error == "" && (d.Line < 1 || d.End < d.Line || d.Name == "") {
 				t.Fatalf("malformed declaration %+v from %q", d, src)
 			}
+			if d.Error != "" {
+				return
+			}
 		}
+		// Independent of the lexer's internals: a source that scans cleanly and is then followed by a test method
+		// on fresh lines either fails closed or discovers that method, so a lexer that swallows trailing text
+		// (an unclosed comment or literal read as closed) is caught rather than yielding nothing.
+		probe := src + "\n@Test\nvoid zzProbe() {}\n"
+		for _, d := range scanJavaSource("X.java", []byte(probe)) {
+			if d.Error != "" || d.Name == "zzProbe" || strings.HasSuffix(d.Name, ".zzProbe") {
+				return
+			}
+		}
+		t.Fatalf("appended test method not discovered and no error, from %q", src)
 	})
 }

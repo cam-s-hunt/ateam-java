@@ -3,6 +3,7 @@ package testspec
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -113,10 +114,11 @@ func scanJavaSource(rel string, data []byte) []declaration {
 						break
 					}
 					if e.kind == javaLineComment || e.kind == javaBlockComment {
-						d.Comments = append([]comment{{e.line, e.text}}, d.Comments...)
+						d.Comments = append(d.Comments, comment{e.line, e.text}) // collected bottom-up, reversed below
 					}
 					prev = e.line
 				}
+				slices.Reverse(d.Comments)
 			}
 			out = append(out, d)
 		}
@@ -301,7 +303,7 @@ func lexJava(data []byte) ([]javaToken, *javaLexError) {
 	line := 1
 	i := 0
 	advance := func(end int) {
-		line += strings.Count(src[i:end], "\n")
+		line += javaLineCount(src[i:end])
 		i = end
 	}
 	fail := func(startLine int, what string) *javaLexError {
@@ -311,10 +313,14 @@ func lexJava(data []byte) ([]javaToken, *javaLexError) {
 		c := src[i]
 		start, startLine := i, line
 		switch {
+		case c == '\r' && strings.HasPrefix(src[i:], "\r\n"):
+			advance(i + 2)
 		case c == '\n' || c == ' ' || c == '\t' || c == '\r' || c == '\f':
 			advance(i + 1)
 		case strings.HasPrefix(src[i:], "//"):
-			end := strings.IndexByte(src[i:], '\n')
+			// CR, LF and CRLF all end a line in Java (JLS 3.4); javac ends a comment at a lone CR too, so an uncited
+			// test after one must stay visible (#11).
+			end := strings.IndexAny(src[i:], "\r\n")
 			if end < 0 {
 				end = len(src) - i
 			}
@@ -345,11 +351,17 @@ func lexJava(data []byte) ([]javaToken, *javaLexError) {
 			advance(k)
 			toks = append(toks, javaToken{javaLiteral, src[start:k], startLine, line})
 		case c == '_' || c == '$' || c >= 0x80 || unicode.IsLetter(rune(c)) || unicode.IsDigit(rune(c)):
+			// javac drops identifier-ignorable characters from identifiers, so @Te<U+200C>st is @Test (#11).
 			k := i
+			var name strings.Builder
 			for k < len(src) {
 				r, size := utf8.DecodeRuneInString(src[k:])
-				if r != '_' && r != '$' && !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+				ignorable := k > i && javaIdentifierIgnorable(r)
+				if !ignorable && r != '_' && r != '$' && !unicode.IsLetter(r) && !unicode.IsDigit(r) {
 					break
+				}
+				if !ignorable {
+					name.WriteString(src[k : k+size])
 				}
 				k += size
 			}
@@ -360,7 +372,7 @@ func lexJava(data []byte) ([]javaToken, *javaLexError) {
 				i = k
 				continue
 			}
-			toks = append(toks, javaToken{javaIdent, src[i:k], line, line})
+			toks = append(toks, javaToken{javaIdent, name.String(), line, line})
 			i = k
 		default:
 			toks = append(toks, javaToken{javaPunct, string(c), line, line})
@@ -370,6 +382,17 @@ func lexJava(data []byte) ([]javaToken, *javaLexError) {
 	return toks, nil
 }
 
+// javaLineCount counts the line terminators in s: LF, a lone CR, and CRLF as one (JLS 3.4).
+func javaLineCount(s string) int {
+	return strings.Count(s, "\n") + strings.Count(s, "\r") - strings.Count(s, "\r\n")
+}
+
+// javaIdentifierIgnorable reports what Java's Character.isIdentifierIgnorable does: the ISO control characters
+// that are not whitespace, and every format (Cf) character.
+func javaIdentifierIgnorable(r rune) bool {
+	return r <= 0x08 || (r >= 0x0e && r <= 0x1b) || (r >= 0x7f && r <= 0x9f) || unicode.Is(unicode.Cf, r)
+}
+
 // javaQuotedEnd returns the index after the quote closing a string or character literal that opened before i.
 // Neither may span a line.
 func javaQuotedEnd(src string, i int, quote byte) (int, bool) {
@@ -377,7 +400,7 @@ func javaQuotedEnd(src string, i int, quote byte) (int, bool) {
 		switch src[i] {
 		case '\\':
 			i += 2
-		case '\n':
+		case '\n', '\r':
 			return 0, false
 		case quote:
 			return i + 1, true
