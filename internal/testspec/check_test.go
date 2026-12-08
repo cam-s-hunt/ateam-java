@@ -210,8 +210,10 @@ func TestSubmodulesAndBuildOutputSkipped(t *testing.T) {
 	root := fixture(t, "package p\n", "### Requirement: Works\n")
 	uncited := "package p\nfunc TestT(t *testing.T) {}\n"
 	writeTree(t, root, map[string]string{
-		".gitmodules":                   "[submodule \"include/osh-core\"]\n\tpath = include/osh-core\n\turl = https://example.invalid/osh-core.git\n[submodule \"q\"]\n\tpath = \"quoted/lib\"\n",
+		".gitmodules": "[submodule \"include/osh-core\"]\n\tpath = include/osh-core\n\turl = https://example.invalid/osh-core.git\n[submodule \"q\"]\n\tpath = \"quoted/lib\"\n" +
+			"[Submodule \"vendor\"]\n\tPath = vendor-src # upstream\n",
 		"include/osh-core/core_test.go": uncited,
+		"vendor-src/v_test.go":          uncited,
 		"include/other/other_test.go":   uncited,
 		"quoted/lib/lib_test.go":        uncited,
 		"groovy/build.gradle":           "",

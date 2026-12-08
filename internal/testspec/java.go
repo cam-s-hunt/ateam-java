@@ -70,21 +70,27 @@ func scanJavaSource(rel string, data []byte) []declaration {
 			run = append(run, runElem{tok: t})
 			continue
 		}
-		if t.kind == javaPunct && t.text == "@" && i+1 < len(toks) && toks[i+1].kind == javaIdent && toks[i+1].text != "interface" {
-			k, last := i+1, toks[i+1].text
-			for k+2 < len(toks) && toks[k+1].text == "." && toks[k+2].kind == javaIdent {
-				k, last = k+2, toks[k+2].text
+		if t.kind == javaPunct && t.text == "@" {
+			if n := nextJavaCode(toks, i); n < len(toks) && toks[n].text == "interface" {
+				// An annotation type declaration (@interface): its annotations are meta-annotations, not tests,
+				// so a composed annotation's definition is neither discovered nor rejected.
+				run = nil
+				lastCode = t.end
+				continue
 			}
-			if k+1 < len(toks) && toks[k+1].kind == javaPunct && toks[k+1].text == "(" {
-				closeAt := matchJava(toks, k+1, "(", ")")
-				if closeAt < 0 {
-					return []declaration{{File: rel, Line: t.line, Error: "parse Java: unterminated annotation"}}
-				}
-				k = closeAt
+			k, last, ok := javaAnnotation(toks, i)
+			if !ok {
+				return []declaration{{File: rel, Line: t.line, Error: "parse Java: unterminated annotation"}}
 			}
 			ann := javaToken{kind: javaPunct, text: "@", line: t.line, end: toks[k].end}
 			run = append(run, runElem{tok: ann, test: javaTestAnnotations[last]})
 			i = k
+			continue
+		}
+		if t.kind == javaIdent && javaModifiers[t.text] {
+			// Modifiers may sit before, between or after annotations; they keep the run, and its comments, open.
+			run = append(run, runElem{tok: t})
+			lastCode = t.end
 			continue
 		}
 		isTest := false
@@ -144,24 +150,89 @@ func scanJavaSource(rel string, data []byte) []declaration {
 	return out
 }
 
+// javaModifiers are the modifier keywords that may sit among a member's annotations.
+var javaModifiers = map[string]bool{
+	"public": true, "protected": true, "private": true, "static": true, "final": true, "abstract": true,
+	"synchronized": true, "native": true, "strictfp": true, "transient": true, "volatile": true, "default": true,
+}
+
+// nextJavaCode returns the index of the first non-comment token after k, or len(toks).
+func nextJavaCode(toks []javaToken, k int) int {
+	k++
+	for k < len(toks) && (toks[k].kind == javaLineComment || toks[k].kind == javaBlockComment) {
+		k++
+	}
+	return k
+}
+
+// prevJavaCode returns the index of the last non-comment token before k, or -1.
+func prevJavaCode(toks []javaToken, k int) int {
+	k--
+	for k >= 0 && (toks[k].kind == javaLineComment || toks[k].kind == javaBlockComment) {
+		k--
+	}
+	return k
+}
+
+// javaAnnotation reads the annotation whose "@" is toks[i]: a dotted name and an optional argument list, with
+// comments allowed between any of its tokens. It returns the index of its last token and the name's last segment.
+func javaAnnotation(toks []javaToken, i int) (end int, last string, ok bool) {
+	k := nextJavaCode(toks, i)
+	if k >= len(toks) || toks[k].kind != javaIdent {
+		return 0, "", false
+	}
+	last = toks[k].text
+	for {
+		dot := nextJavaCode(toks, k)
+		if dot >= len(toks) || toks[dot].text != "." {
+			break
+		}
+		name := nextJavaCode(toks, dot)
+		if name >= len(toks) || toks[name].kind != javaIdent {
+			return 0, "", false
+		}
+		k, last = name, toks[name].text
+	}
+	if open := nextJavaCode(toks, k); open < len(toks) && toks[open].kind == javaPunct && toks[open].text == "(" {
+		k = matchJava(toks, open, "(", ")")
+		if k < 0 {
+			return 0, "", false
+		}
+	}
+	return k, last, true
+}
+
 // javaTestMethod reads the member starting at toks[i], which follows a test annotation: modifiers, type parameters
 // and a return type, then the method name before "(", then a body. Name is Class.method, nested classes joined.
 func javaTestMethod(rel string, toks []javaToken, i int, types []string) declaration {
 	d := declaration{File: rel, Line: toks[i].line}
-	open := -1
+	open, name := -1, -1
 	for k := i; k < len(toks); k++ {
+		if toks[k].kind == javaIdent {
+			name = k
+		}
 		if toks[k].kind != javaPunct {
 			continue
 		}
+		if toks[k].text == "@" { // a type annotation in the return type: its arguments are not the parameter list
+			end, _, ok := javaAnnotation(toks, k)
+			if !ok {
+				break
+			}
+			k, name = end, -1
+			continue
+		}
 		if toks[k].text == "(" {
-			open = k
+			if name == prevJavaCode(toks, k) {
+				open = k
+			}
 			break
 		}
 		if toks[k].text == "{" || toks[k].text == ";" || toks[k].text == "=" {
 			break
 		}
 	}
-	if open < 1 || toks[open-1].kind != javaIdent {
+	if open < 0 || name < 0 {
 		d.Error = "test annotation is not on a method"
 		return d
 	}
@@ -171,7 +242,7 @@ func javaTestMethod(rel string, toks []javaToken, i int, types []string) declara
 			path = append(path, name)
 		}
 	}
-	d.Name = strings.Join(append(path, toks[open-1].text), ".")
+	d.Name = strings.Join(append(path, toks[name].text), ".")
 	closeAt := matchJava(toks, open, "(", ")")
 	if closeAt < 0 {
 		d.Error = d.Name + ": unterminated parameter list"
