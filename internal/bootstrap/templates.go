@@ -510,10 +510,15 @@ func defaultTemplateFiles() map[string]string {
 			body = "---\nname: " + s + "\ndescription: Canonical " + s + " skill.\n---\n\n# " + s + "\n\n## 1. Workflow\n\nFollow `.agents/protocol.md`.\n"
 		}
 		m[".agents/skills/"+s+"/SKILL.md"] = body
-		m[".claude/skills/"+s+"/SKILL.md"] = "---\nname: " + s + "\ndescription: Adapter for " + s + ".\n---\n\nRead [.agents/skills/" + s + "/SKILL.md](../../../.agents/skills/" + s + "/SKILL.md) fully and follow the canonical workflow.\n"
-		m[".gemini/commands/"+s+".toml"] = "description = \"Run " + s + " workflow.\"\nprompt = \"Read .agents/skills/" + s + "/SKILL.md fully and follow the canonical workflow.\"\n"
+		addSkillAdapters(m, s)
 	}
 	return m
+}
+
+// addSkillAdapters writes the thin Claude and Gemini adapters that point at .agents/skills/<s>/SKILL.md.
+func addSkillAdapters(m map[string]string, s string) {
+	m[".claude/skills/"+s+"/SKILL.md"] = "---\nname: " + s + "\ndescription: Adapter for " + s + ".\n---\n\nRead [.agents/skills/" + s + "/SKILL.md](../../../.agents/skills/" + s + "/SKILL.md) fully and follow the canonical workflow.\n"
+	m[".gemini/commands/"+s+".toml"] = "description = \"Run " + s + " workflow.\"\nprompt = \"Read .agents/skills/" + s + "/SKILL.md fully and follow the canonical workflow.\"\n"
 }
 
 const agentsMergeCheckRow = `| ` + "`merge:check+review`" + ` | Non-draft code PRs (any file outside ` + "`.md`" + ` and ` + "`openspec/**/*.{md,yml,yaml,json}`" + `, plus the agent instruction files ` + "`AGENTS.md`" + ` and ` + "`CLAUDE.md`" + ` at any depth, ` + "`.agents/protocol.md`" + `, ` + "`.agents/rules-index.md`" + `, ` + "`.claude/agents/`" + `, ` + "`.agents/contracts/`" + `, ` + "`.agents/skills/`" + ` and ` + "`.claude/skills/`" + `) carry ` + "`implemented-by:`" + ` and ` + "`reviewed-by:`" + ` each naming an agent (` + "`claude`" + `, ` + "`codex`" + `, ` + "`gemini`" + `) with its model and, once ` + "`.agents/review-policy.json`" + ` exists, native effort in parentheses (` + "`claude (opus, high)`" + `), the reviewer not weaker by tier then band (` + "`ateam review compare`" + `) and a different agent only when the policy sets ` + "`cross_provider`" + `, plus a PR comment review record (` + "`reviewed-by: <agent>`" + ` or ` + "`### Independent Cross-Agent Review`" + `) naming a PR commit with only clean ` + "`main`" + ` merges or docs-only commits after it, checked alongside active ` + "`main`" + ` ruleset and open ` + "`class:flake`" + ` issues by ` + "`ateam review gate`" + ` | ` + "`ateam review gate`" + `; ` + "`.agents/protocol.md`" + ` |`
