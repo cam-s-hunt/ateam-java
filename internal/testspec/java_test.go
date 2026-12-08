@@ -1,0 +1,158 @@
+package testspec
+
+import (
+	"context"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+// javaSuite holds JUnit 4 and JUnit 5 tests: cited, cited across Javadoc and another annotation, uncited, dangling,
+// and fixture text that must not create declarations.
+const javaSuite = `package demo;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.params.ParameterizedTest;
+
+class SensorTest {
+    ` + citation + `    @org.junit.Test
+    public void cited() {
+        String s = "}";
+    }
+
+    ` + citation + `    /**
+     * Javadoc between the citation and the method.
+     */
+    @DisplayName("not a ) test")
+    @ParameterizedTest
+    void citedAcrossStack(int n) {
+    }
+
+    @Test
+    void uncited() {}
+
+    ` + rustDangling + `    @Test
+    void dangling() {}
+
+    static final String FIXTURE = """
+        @Test void fake() {}
+        """;
+    // @Test void alsoFake() {}
+    /* @Test void blockFake() {} */
+    char c = '}';
+    Class<?> k = SensorTest.class;
+}
+`
+
+// spec: test-attribution / Java test declarations
+func TestJavaJUnit4And5Tests(t *testing.T) {
+	root := fixture(t, "package p\n", "### Requirement: Works\n")
+	writeTree(t, root, map[string]string{
+		"sensors/drv/src/test/java/demo/SensorTest.java": javaSuite,
+		"sensors/drv/src/main/java/demo/Sensor.java":     "package demo;\npublic class Sensor { void run() {} }\n",
+		"sensors/drv/build.gradle":                       "",
+		"sensors/drv/build/generated/Gen.java":           "class Gen { @Test void generated() {} }\n",
+	})
+	ds, err := Check(context.Background(), root, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := strings.Join([]string{
+		"sensors/drv/src/test/java/demo/SensorTest.java:23: SensorTest.uncited: missing spec citation",
+		"sensors/drv/src/test/java/demo/SensorTest.java:25: SensorTest.dangling: requirement resolves 0 times: openspec/specs/demo/spec.md#Requirement: Missing",
+	}, "\n") + "\n"
+	if got := Format(ds); got != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// spec: test-attribution / Java test declarations
+func TestJavaSelectionAndAttachment(t *testing.T) {
+	cite := strings.TrimSuffix(citation, "\n")
+	cases := []struct {
+		name, src string
+		want      []declaration
+	}{
+		{"citation above stacked annotations and javadoc", citation + "@Test\n/** Doc. */\n@Timeout(5)\npublic void stacked() {\n}\n",
+			[]declaration{{File: "X.java", Line: 5, End: 6, Start: 2, Name: "stacked", Comments: []comment{{1, cite}, {3, "/** Doc. */"}}}}},
+		{"citation between annotations", "@DisplayName(\"x\")\n" + citation + "@Test\nvoid between() {}\n",
+			[]declaration{{File: "X.java", Line: 4, End: 4, Start: 1, Name: "between", Comments: []comment{{2, cite}}}}},
+		{"blank line detaches", citation + "\n@Test\nvoid detached() {}\n",
+			[]declaration{{File: "X.java", Line: 4, End: 4, Start: 3, Name: "detached"}}},
+		{"trailing code comment does not attach", "int x = 1; " + citation + "@Test\nvoid trailing() {}\n",
+			[]declaration{{File: "X.java", Line: 3, End: 3, Start: 2, Name: "trailing"}}},
+		{"JUnit 5 kinds and qualified names", "@RepeatedTest(3)\nvoid a() {}\n@TestFactory\nStream<DynamicTest> b() { return null; }\n@org.junit.jupiter.api.TestTemplate\nvoid c() {}\n@ParameterizedTest\nvoid d(int n) {}\n",
+			[]declaration{{File: "X.java", Line: 2, End: 2, Start: 1, Name: "a"}, {File: "X.java", Line: 4, End: 4, Start: 3, Name: "b"}, {File: "X.java", Line: 6, End: 6, Start: 5, Name: "c"}, {File: "X.java", Line: 8, End: 8, Start: 7, Name: "d"}}},
+		{"modifiers, generics and throws", "@Test\npublic static <T> void g(@TempDir Path p) throws IOException, X {\n}\n",
+			[]declaration{{File: "X.java", Line: 2, End: 3, Start: 1, Name: "g"}}},
+		{"nested classes name the path", "class Outer {\n  @Nested\n  class Inner {\n    @Test\n    void t() {}\n  }\n}\n",
+			[]declaration{{File: "X.java", Line: 5, End: 5, Start: 4, Name: "Outer.Inner.t"}}},
+		{"comment inside an annotation name", "@ /* c */ Test\nvoid missed() {}\n",
+			[]declaration{{File: "X.java", Line: 2, End: 2, Start: 1, Name: "missed"}}},
+		{"comment inside a qualified name", "@org /* a */ .junit./* c */Test\nvoid q() {}\n",
+			[]declaration{{File: "X.java", Line: 2, End: 2, Start: 1, Name: "q"}}},
+		{"comment before annotation arguments", "@Test /* c */ (timeout = 10)\nvoid t() {}\n",
+			[]declaration{{File: "X.java", Line: 2, End: 2, Start: 1, Name: "t"}}},
+		{"annotation after a modifier", "@Test public @Timeout(1)\nvoid actualName() {}\n",
+			[]declaration{{File: "X.java", Line: 2, End: 2, Start: 1, Name: "actualName"}}},
+		{"citation above a modifier", citation + "public @Test void cited() {}\n",
+			[]declaration{{File: "X.java", Line: 2, End: 2, Start: 2, Name: "cited", Comments: []comment{{1, cite}}}}},
+		{"type annotation in the return type", "@Test\n<T> @A(1) T typed() { return null; }\n",
+			[]declaration{{File: "X.java", Line: 2, End: 2, Start: 1, Name: "typed"}}},
+		{"comment before the parameter list", "@Test\nvoid spaced /* c */ () {}\n",
+			[]declaration{{File: "X.java", Line: 2, End: 2, Start: 1, Name: "spaced"}}},
+		{"composed annotation definition", "@Target(ElementType.METHOD)\n@org.junit.jupiter.api.Test\npublic @interface FastTest {}\nclass A {\n  @FastTest\n  void composed() {}\n  @Test\n  void direct() {}\n}\n",
+			[]declaration{{File: "X.java", Line: 8, End: 8, Start: 7, Name: "A.direct"}}},
+		{"meta-annotations of other JUnit kinds", "@ParameterizedTest\n@MethodSource\n@ /* c */ interface Cases {}\n", nil},
+		{"non-test annotations", "@Testcontainers\nclass A {\n  @BeforeEach\n  void setUp() {}\n  @Tested\n  void x() {}\n}\n@interface Test {}\n", nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := scanJavaSource("X.java", []byte(tc.src))
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("got  %+v\nwant %+v", got, tc.want)
+			}
+		})
+	}
+}
+
+// spec: test-attribution / Java test declarations
+func TestJavaFailsClosed(t *testing.T) {
+	for name, tc := range map[string]struct{ src, want string }{
+		"unterminated text block":     {"class A {\n  String s = \"\"\"\n    open\n}\n", "parse Java: unterminated text block"},
+		"unterminated string":         {"class A { String s = \"open; }\n", "parse Java: unterminated string"},
+		"unterminated char":           {"class A { char c = 'x; }\n", "parse Java: unterminated character literal"},
+		"unclosed block comment":      {"/* open\nclass A {}\n", "parse Java: unterminated block comment"},
+		"unbalanced braces":           {"class A {}\n}\n", "parse Java: unbalanced closing brace"},
+		"unclosed brace":              {"class A {\n", "parse Java: unclosed brace"},
+		"annotation on a field":       {"class A {\n  @Test\n  int x = 1;\n}\n", "test annotation is not on a method"},
+		"annotation on a class":       {"@Test\npublic class A {}\n", "test annotation is not on a method"},
+		"annotation at EOF":           {"@Test\n", "test annotation is not on a method"},
+		"abstract test method":        {"abstract class A {\n  @Test\n  abstract void t();\n}\n", "t: test method has no body"},
+		"unterminated annotation arg": {"@Test(timeout = 5\nvoid t() {}\n", "parse Java: unterminated annotation"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := scanJavaSource("X.java", []byte(tc.src))
+			if len(got) != 1 || !strings.Contains(got[0].Error, tc.want) {
+				t.Fatalf("got %+v, want one error containing %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// The lexer must never panic, and truncating a well-formed source inside a literal or comment must fail closed
+// rather than yield declarations from text it never finished reading.
+// spec: test-attribution / Java test declarations
+func FuzzJavaLexer(f *testing.F) {
+	for _, s := range []string{javaSuite, "class A { String s = \"\"\"\n x \"\"\"; }", "@Test\nvoid t() {}", "char c = '\\'';", "/** */"} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, src string) {
+		ds := scanJavaSource("X.java", []byte(src))
+		for _, d := range ds {
+			if d.Error == "" && (d.Line < 1 || d.End < d.Line || d.Name == "") {
+				t.Fatalf("malformed declaration %+v from %q", d, src)
+			}
+		}
+	})
+}
