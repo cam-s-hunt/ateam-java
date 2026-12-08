@@ -378,7 +378,7 @@ func TestSessionStartDetectsHeadDrift(t *testing.T) {
 // Claude Code rejected ateam's PreCompact output ("hookSpecificOutput.hookEventName: expected one of ...") and
 // would read plain stdout as compaction instructions, so the Claude hook saves the checkpoint and prints nothing.
 // Other agents keep their output. Wrong behavior: a hookSpecificOutput or any context text for Claude (#11).
-// spec: harness / Claude pre-compact
+// spec: harness / Claude pre-compact output
 func TestClaudePreCompactSavesAndPrintsNothing(t *testing.T) {
 	for _, agent := range []string{"claude", "Claude", "codex", "gemini"} {
 		t.Run(agent, func(t *testing.T) {
