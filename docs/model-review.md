@@ -41,7 +41,7 @@ This is a schema illustration with **placeholder IDs, not a runnable model recom
 }
 ```
 
-`reviewer_checks` lists checks the reviewer itself must run and pass at the current head. It is unrelated to `ATEAM_REQUIRED_CHECKS`, which lists the forge status contexts the merge gate requires ([the merge gate](adoption.md#the-merge-gate-on-github-and-gitea)). The old key name `required_checks` still parses until v0.5.0, `ateam doctor` warns while it is set, and a policy that sets both keys is rejected.
+`reviewer_checks` lists checks the reviewer itself must run and pass at the current head. It is unrelated to `ATEAM_REQUIRED_CHECKS`, which lists the forge status contexts the merge gate requires ([the merge gate](adoption.md#the-merge-gate-on-github-and-gitea)). The old key name `required_checks` was removed in v0.5.0 and is now rejected as an unknown field; rename it to `reviewer_checks`.
 
 `stronger_than` comparisons are transitive and must be acyclic. Unknown IDs, unresolved inheritance, contradictory comparisons and malformed policies are rejected. Setup supports the `claude`, `codex` and `gemini` provider identities. They identify the client/provider route, not a cross-provider ranking.
 

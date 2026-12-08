@@ -1,6 +1,6 @@
 # Host guide
 
-How ateam runs under the herdr app and CLI, T3 Code, Enjoy and a plain terminal. The opt-in for unattended agy runs, and tips for a quieter interactive agy session, are in the adoption guide: [Unattended agy runs](adoption.md#unattended-agy-runs-started-by-a-coordinator-opt-in) and [Tips](adoption.md#tips-a-quieter-less-blocked-interactive-agy).
+How ateam runs under the herdr app and CLI, T3 Code, Enjoy and a plain terminal. Upstream ateam does not support T3 Code; this fork supports it only through the opt-in `t3code` profile: see [T3 Code: upstream's position](#t3-code-upstreams-position) for upstream's reasons and [T3 Code hosts](#t3-code-hosts) for the profile. The opt-in for unattended agy runs, and tips for a quieter interactive agy session, are in the adoption guide: [Unattended agy runs](adoption.md#unattended-agy-runs-started-by-a-coordinator-opt-in) and [Tips](adoption.md#tips-a-quieter-less-blocked-interactive-agy).
 
 ## Support levels
 
@@ -13,6 +13,17 @@ How well each host is exercised, so you can tell what is proven by daily use fro
 | herdr CLI 0.9.5 (`herdr-cli`) | supported, less exercised | Restored as a second host in #558; a claude review launch and notify were run live in PR #561 (2026-12-02). |
 | T3 Code (`t3code`) | supported, kept in this fork | Removed upstream in v0.4.18 (#575 upstream) and restored here at the owner's request; its code paths and tests are kept, and this fork's own sessions run in T3 Code. Where T3 and ateam conflict, ateam wins ([T3 Code hosts](#t3-code-hosts)). |
 | plain terminal (`cli`) | supported | Hooks, the MCP server, skills, state sync, OpenSpec checks and the merge gate need no host; you pass launch prompts and wake-ups by hand, and `ateam review notify` prints what to deliver (#358). |
+
+## T3 Code: upstream's position
+
+Upstream ateam removed T3 Code support in upstream #575 (owner ruling, 2026-12-06) and, for now, does not restore it (upstream #732). This fork restores it as the opt-in `t3code` profile ([T3 Code hosts](#t3-code-hosts)), where ateam's rules win every conflict. Upstream's reasons are the risks you accept when you turn the profile on:
+
+- Nobody on the team runs it, so any claim about it would be unverified. It was run live once, for Claude only, on 2026-11-07.
+- It publishes several builds a day: its GitHub releases list 4 to 5 nightly builds a day and two stable releases (v0.1.14 on 2026-12-05, v0.1.15 on 2026-12-08) in the week to 2026-12-08. Anything pinned to its source goes stale within days.
+- Its own git actions can delete uncommitted work and `.ateam/` state. At its `main` (`6897bc3`, read 2026-12-08), its git driver (`apps/server/src/vcs/GitVcsDriver.ts`) runs `git reset`, `git restore` and `git clean -fd` when it restores a checkpoint, and its storage cleanup (`apps/server/src/storageCleanup.ts`) runs `git clean -ffdx` in a thread's worktree when `worktreeKeepWhen` is `tracked-changes`, which deletes `.ateam/state.json`. Its worktree mode also puts checkouts under `~/.t3/worktrees/`, outside `.worktrees/`, on `t3/` branches (its source on 2026-11-06 and the live run of 2026-11-07).
+- It has its own workflows, portable handoffs and pull request watching (its `docs/user/workflows.md`, `portable-handoffs.md` and `source-control.md` at the same commit), which overlap the coordinator, `ateam state handoff` and the merge gate.
+
+**Without the profile.** ateam ignores `T3CODE_THREAD_ID`, so a T3 thread is a plain terminal (`cli`): hooks, skills, `task verify` and the merge check apply as in any terminal where the provider runs ateam's hooks. `ATEAM_HOST=t3code` still reads a repository's own `.agents/hosts/t3code.toml`; pass `--return-to <thread id>`, since nothing sets `return_to` for it.
 
 ## Optional herdr adapter
 

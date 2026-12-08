@@ -42,6 +42,7 @@ type declaration struct {
 	Name     string    `json:"name"`
 	Comments []comment `json:"comments"`
 	Error    string    `json:"error"`
+	Wrapper  bool      `json:"wrapper"` // an unsupported test wrapper import, diff-scoped by file under --base (#351)
 }
 
 const aipDirective = "aip:verifies"
@@ -95,7 +96,8 @@ var vitestScanner string
 
 // Check checks supported test sources under root. Build tags do not exclude Go tests.
 // A nonempty base limits missing and malformed citation diagnostics to tests changed since the
-// merge base of base and HEAD (see changedLines); unresolved target and source diagnostics still apply.
+// merge base of base and HEAD (see changedLines), and unsupported test wrappers to changed files;
+// unresolved target and source diagnostics still apply.
 func Check(ctx context.Context, root, base string) ([]Diagnostic, error) {
 	root, err := filepath.Abs(root)
 	if err != nil {
@@ -148,7 +150,7 @@ func Check(ctx context.Context, root, base string) ([]Diagnostic, error) {
 		}
 		goTest := strings.HasSuffix(rel, "_test.go")
 		jsTest := false
-		for _, ext := range []string{"ts", "tsx", "js", "jsx"} {
+		for _, ext := range []string{"ts", "tsx", "js", "jsx", "mts", "cts", "mjs", "cjs"} {
 			if strings.HasSuffix(rel, ".test."+ext) || strings.HasSuffix(rel, ".spec."+ext) {
 				jsTest = true
 			}
@@ -178,24 +180,9 @@ func Check(ctx context.Context, root, base string) ([]Diagnostic, error) {
 		return nil, fmt.Errorf("discover tests: %w", err)
 	}
 	if len(jsFiles) > 0 {
-		cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		defer cancel()
-		args := append([]string{"--input-type=module", "-", root}, jsFiles...)
-		cmd := exec.CommandContext(cctx, "node", args...)
-		cmd.Dir = root
-		cmd.Stdin = strings.NewReader(vitestScanner)
-		out, err := cmd.Output()
-		// A fresh worktree has no ui/node_modules, and node's own error ends in a bare exit status (#547).
-		var exit *exec.ExitError
-		if errors.As(err, &exit) && strings.Contains(string(exit.Stderr), "Cannot find module 'typescript'") {
-			return nil, fmt.Errorf("scan Vitest tests: typescript is not installed for ui/: run npm ci in ui/ (or task ui:install)")
-		}
+		ds, err := scanJS(ctx, root, jsFiles)
 		if err != nil {
-			return nil, fmt.Errorf("scan Vitest tests (requires node and ui/node_modules/typescript): %w", err)
-		}
-		var ds []declaration
-		if err := json.Unmarshal(out, &ds); err != nil {
-			return nil, fmt.Errorf("decode Vitest scan: %w", err)
+			return nil, err
 		}
 		declarations = append(declarations, ds...)
 	}
@@ -207,6 +194,9 @@ func Check(ctx context.Context, root, base string) ([]Diagnostic, error) {
 			return nil, err
 		}
 		if d.Error != "" {
+			if d.Wrapper && changed != nil && !changed[d.File].all && len(changed[d.File].lines) == 0 {
+				continue // an untouched brownfield file importing another runner's test stays out of scope
+			}
 			diagnostics = append(diagnostics, Diagnostic{d.File, d.Line, d.Error})
 			continue
 		}
@@ -558,4 +548,31 @@ func Format(ds []Diagnostic) string {
 		fmt.Fprintf(&out, "%s:%d: %s\n", d.File, d.Line, d.Message)
 	}
 	return out.String()
+}
+
+// scanJS parses JS/TS test files with the embedded scanner, using the typescript each file reaches.
+func scanJS(ctx context.Context, root string, jsFiles []string) ([]declaration, error) {
+	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	args := append([]string{"--input-type=module", "-", root}, jsFiles...)
+	cmd := exec.CommandContext(cctx, "node", args...)
+	cmd.Dir = root
+	cmd.Stdin = strings.NewReader(vitestScanner)
+	if cmd.Err != nil { // exec.Command's own PATH lookup failed
+		return nil, fmt.Errorf("scan JS/TS tests: node is not on PATH: install Node 22 or 24 to scan JS/TS tests such as %s", jsFiles[0])
+	}
+	out, err := cmd.Output()
+	// The scanner exits 3 when a test file has no typescript between its directory and the root (#350).
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 3 {
+		return nil, fmt.Errorf("scan JS/TS tests: %s", strings.TrimSpace(string(exit.Stderr)))
+	}
+	if err != nil {
+		return nil, fmt.Errorf("scan JS/TS tests (requires node and typescript in each test's package): %w", err)
+	}
+	var ds []declaration
+	if err := json.Unmarshal(out, &ds); err != nil {
+		return nil, fmt.Errorf("decode Vitest scan: %w", err)
+	}
+	return ds, nil
 }

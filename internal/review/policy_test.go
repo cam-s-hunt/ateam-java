@@ -289,10 +289,10 @@ func TestReviewRecordPolicy(t *testing.T) {
 	}
 }
 
-// The deprecated key parses to the same checks the new key does; a policy may set
-// only one of them, and an empty array counts as setting it (#336).
-// spec: openspec/specs/harness/spec.md#Requirement: Reviewer checks policy key
-func TestReviewerChecksAlias(t *testing.T) {
+// reviewer_checks parses; the pre-v0.5.0 name required_checks is an unknown field,
+// alone or beside reviewer_checks, and an empty array still counts as setting it (#347).
+// spec: harness / Reviewer checks policy field
+func TestReviewerChecksKey(t *testing.T) {
 	base := strings.Replace(string(mustJSON(t, testPolicy())), `"reviewer_checks":["test"],`, "", 1)
 	if strings.Contains(base, "checks") {
 		t.Fatalf("fixture still names a checks key: %s", base)
@@ -300,31 +300,22 @@ func TestReviewerChecksAlias(t *testing.T) {
 	withKeys := func(keys string) []byte {
 		return []byte(strings.Replace(base, `{"version":1,`, `{"version":1,`+keys, 1))
 	}
-	for _, key := range []string{"reviewer_checks", "required_checks"} {
-		p, err := ParsePolicy(withKeys(`"` + key + `":["test"],`))
-		if err != nil {
-			t.Fatalf("%s: %v", key, err)
-		}
-		if len(p.ReviewerChecks) != 1 || p.ReviewerChecks[0] != "test" || p.DeprecatedRequiredChecks != nil {
-			t.Fatalf("%s parsed to ReviewerChecks=%v Deprecated=%v", key, p.ReviewerChecks, p.DeprecatedRequiredChecks)
-		}
-		if got := PolicyUsesDeprecatedKeys(withKeys(`"` + key + `":["test"],`)); got != (key == "required_checks") {
-			t.Fatalf("PolicyUsesDeprecatedKeys(%s) = %v", key, got)
-		}
+	p, err := ParsePolicy(withKeys(`"reviewer_checks":["test"],`))
+	if err != nil {
+		t.Fatalf("reviewer_checks: %v", err)
+	}
+	if len(p.ReviewerChecks) != 1 || p.ReviewerChecks[0] != "test" {
+		t.Fatalf("reviewer_checks parsed to %v", p.ReviewerChecks)
 	}
 	for _, keys := range []string{
+		`"required_checks":["test"],`,
+		`"required_checks":[],`,
 		`"reviewer_checks":["test"],"required_checks":["test"],`,
-		`"reviewer_checks":["test"],"required_checks":[],`,
 		`"reviewer_checks":[],"required_checks":["test"],`,
 	} {
 		_, err := ParsePolicy(withKeys(keys))
-		if err == nil || !strings.Contains(err.Error(), "reviewer_checks or required_checks, not both") {
+		if err == nil || !strings.Contains(err.Error(), `unknown or duplicate field "required_checks"`) {
 			t.Fatalf("%s: err = %v", keys, err)
-		}
-	}
-	for _, keys := range []string{`"required_checks":[" test "],`, `"required_checks":["test","test"],`, `"required_checks":[],`} {
-		if _, err := ParsePolicy(withKeys(keys)); err == nil {
-			t.Fatalf("%s accepted", keys)
 		}
 	}
 	tiersOnly := `{"version":1,"model_tiers":{"frontier":["claude:opus"],"workhorse":["claude:sonnet"],"light":["claude:haiku"]},"effort_bands":{"claude":{"low":["low"],"mid":["medium"],"high":["high"]},"codex":{"low":["low"],"mid":["medium"],"high":["high"]},"gemini":{"low":["low"],"mid":["medium"],"high":["high"]}},"cross_provider":false,"reviewer_checks":["test"]}`

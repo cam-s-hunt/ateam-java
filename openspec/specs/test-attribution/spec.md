@@ -6,7 +6,7 @@ Require machine-readable links from supported test declarations to the behaviora
 ## Requirements
 ### Requirement: Attached test citations
 
-Every supported Go or Vitest test declaration SHALL have an immediately preceding comment group containing one or more `// spec: <path>#Requirement: <exact title>` or `// spec: <capability> / <exact title>` lines. Every citation SHALL be validated. Missing attribution and source parse failures SHALL fail the gate.
+Every supported Go, Vitest or Playwright test declaration SHALL have an immediately preceding comment group containing one or more `// spec: <path>#Requirement: <exact title>` or `// spec: <capability> / <exact title>` lines. Every citation SHALL be validated. Missing attribution and source parse failures SHALL fail the gate.
 
 #### Scenario: Declaration selection and attachment
 
@@ -15,7 +15,7 @@ Every supported Go or Vitest test declaration SHALL have an immediately precedin
 
 `ateam test-spec` SHALL parse repository Go `_test.go` files independent of build tags, selecting top-level Test and Fuzz functions using Go's name convention and executable Example functions using Go's output-comment convention. TestMain, helpers, methods, benchmarks, and functions inside source strings SHALL NOT be treated as test declarations. Generated test sources SHALL have the same requirements as handwritten sources. Nested Go subtests SHALL inherit the enclosing test's references.
 
-Vitest declarations in `.test` and `.spec` files with `.ts`, `.tsx`, `.js`, or `.jsx` extensions SHALL be parsed using TypeScript's syntax tree. Direct imports of `it` and `test`, their imported aliases, namespace calls, unbound global `it`/`test`, supported modifiers, and parameterized/conditional declarations SHALL be checked individually. Suite citations SHALL NOT substitute for test citations. Recognized but unsupported dynamic aliases or call forms SHALL fail closed. Arbitrary wrapper modules, other frameworks, `.mjs`/`.cjs`, and runtime expansions of parameterized cases are outside this gate's support and SHALL be documented.
+Vitest declarations in `.test` and `.spec` files with `.ts`, `.tsx`, `.js`, `.jsx`, `.mts`, `.cts`, `.mjs`, or `.cjs` extensions SHALL be parsed using TypeScript's syntax tree. Direct imports of `it` and `test`, their imported aliases, namespace calls, unbound global `it`/`test`, supported modifiers, and parameterized/conditional declarations SHALL be checked individually. Suite citations SHALL NOT substitute for test citations. Recognized but unsupported dynamic aliases or call forms SHALL fail closed. Playwright declarations in the same files SHALL be checked individually: `test(title, fn)` and its `only`, `skip`, `fixme` and `fail` forms with a title and a function (an optional details object between them), where `test` is imported from `@playwright/test` by named, aliased, default or namespace import. `describe`, hooks, `step`, `use`, `info`, `setTimeout`, `expect` and annotation calls without a title and function (`test.skip()`, `test.fixme(condition, reason)`, `test.slow()`) SHALL NOT be declarations; another member call on a Playwright `test` SHALL fail closed. A binding whose value is a Vitest or Playwright `test` with one or more `.extend(...)` calls applied, declared in the same file or exported by a repository-relative module the test file imports directly (one hop, also when that module re-exports the framework `test` unchanged), SHALL be treated as that framework's `test`. Any other `test` or `it` imported by name or default from a module that is neither `vitest` nor `@playwright/test`, including other test runners, packages, path aliases, modules outside the repository and modules more than one hop away, SHALL fail closed with an unsupported test wrapper diagnostic at the import. Runtime-built wrappers, `mergeTests`, `export *` and runtime expansions of parameterized cases are outside this gate's support and SHALL be documented.
 
 Every selected declaration SHALL have an immediately preceding comment group containing one or more `// spec: <path>#Requirement: <exact title>` or `// spec: <capability> / <exact title>` lines. A blank line between the comment group and declaration SHALL prevent attachment. Every citation SHALL be validated, including malformed citations next to valid ones. Other prose comments MAY coexist; block comments do not count as citation lines. Source parse failures SHALL produce errors rather than partial acceptance.
 
@@ -28,6 +28,26 @@ Every selected declaration SHALL have an immediately preceding comment group con
 
 - **WHEN** a Vitest import alias invokes a test and a Go source string contains a fake Test function
 - **THEN** the alias invocation requires attribution and the source string does not create a test declaration
+
+#### Scenario: Module and CommonJS test extensions
+
+- **WHEN** uncited tests sit in `a.test.mts`, `b.spec.cts`, `c.test.mjs`, and `d.spec.cjs`
+- **THEN** the checker reports each missing citation
+
+#### Scenario: Playwright declarations and annotations
+
+- **WHEN** a `.spec.ts` file imports `test` from `@playwright/test` (named, aliased, default or namespace) and calls `test('a', fn)`, `test.only('b', fn)`, `test.fixme('c', { tag: '@x' }, fn)` inside nested `test.describe` blocks, alongside `test.beforeEach(fn)`, `test.step('s', fn)`, `test.skip(cond, 'reason')`, `test.slow()` and a helper `run('d', fn)`
+- **THEN** exactly `a`, `b` and `c` require citations, and a call to an unknown member such as `test.each(...)` fails closed
+
+#### Scenario: Extended test fixtures
+
+- **WHEN** a test calls `test('a', fn)` where `test` is `base.extend(...)` (or a chain of `.extend`) in the same file, or is imported from a repository-relative `./fixtures` module that exports such a binding or re-exports the framework `test`
+- **THEN** the call requires a citation, for Playwright and Vitest alike
+
+#### Scenario: Unsupported test wrapper
+
+- **WHEN** a test file imports `test` or `it` from `node:test`, a package, a path alias, a relative module whose export is not an extended framework `test`, or a module that itself imports the extended `test` from another file
+- **THEN** the gate reports "unsupported test wrapper" at that import and fails
 
 ### Requirement: Safe requirement resolution
 
@@ -66,7 +86,7 @@ The checker SHALL discover supported sources offline and return deterministic so
 
 The checker SHALL walk the repository offline, including untracked supported test sources, and sort diagnostics by repository-relative path, line, and message. It SHALL exclude dependency/worktree metadata directories `.git`, `.worktrees`, `node_modules`, `vendor`, `.svelte-kit`, `.enjoy-logs`, Cargo `target` at any depth (a `target` directory holding `CACHEDIR.TAG` or beside a `Cargo.toml`; any other `target` is walked; a `target` beside `pom.xml` is Maven output and skipped too), Gradle output (any `.gradle` directory, and a `build` directory beside `build.gradle`, `build.gradle.kts`, `settings.gradle` or `settings.gradle.kts`), each path listed as `path =` in the root `.gitmodules`, and repository outputs `ui/build`, `internal/web/dist`, `coverage`, `bin`, `.ateam`. A symlink source SHALL be rejected; directory symlinks SHALL NOT be followed. Fixture source strings are not declarations; supported test files under testdata are not exempt. A tree with no supported tests MAY succeed without asserting coverage of unsupported languages.
 
-The CLI SHALL return 0 for valid discovered tests, 1 for attribution/source errors, and 2 for invocation or scan infrastructure failure. Cancellation SHALL stop checking. Go-only, Rust and Java repositories SHALL require no Node runtime, Rust toolchain or JDK; Vitest scanning SHALL require Node and the adopting repository's TypeScript installation at `ui/node_modules/typescript`. `task test:spec` SHALL execute the checker and scanner regression fixtures, and `task verify` SHALL invoke `test:spec` without suppressing failures.
+The CLI SHALL return 0 for valid discovered tests, 1 for attribution/source errors, and 2 for invocation or scan infrastructure failure. Cancellation SHALL stop checking. Go-only, Rust and Java repositories SHALL require no Node runtime, Rust toolchain or JDK; Vitest scanning SHALL require Node and a TypeScript installation found, for each test file, at `node_modules/typescript` in that file's directory or a parent directory no higher than the repository root, taking the path as written so a symlinked `node_modules` inside the root counts; `NODE_PATH`, global folders and directories above the root SHALL NOT be consulted. `task test:spec` SHALL execute the checker and scanner regression fixtures, and `task verify` SHALL invoke `test:spec` without suppressing failures.
 
 #### Scenario: Stable diagnostics
 
@@ -88,6 +108,16 @@ The CLI SHALL return 0 for valid discovered tests, 1 for attribution/source erro
 - **WHEN** uncited JUnit tests lie under a path listed in the root `.gitmodules`, under `x/build/` beside `x/build.gradle`, and under `y/target/` beside `y/pom.xml`, and another lies under a `build` directory with no Gradle script beside it
 - **THEN** only the last is reported
 
+#### Scenario: TypeScript found per package layout
+
+- **WHEN** TypeScript is installed only at the repository root, only in `ui/`, or in an npm workspace at the root or in the member, and tests sit in that package
+- **THEN** the checker scans those tests without a copy under `ui/`
+
+#### Scenario: Unreachable TypeScript or Node
+
+- **WHEN** a test file has no `node_modules/typescript` between its directory and the repository root, including when one exists only above the root, or `node` is not on the PATH
+- **THEN** the checker exits 2 naming the test file's nearest `package.json` directory, or that `node` is not on the PATH
+
 ### Requirement: AIP scenario directive
 
 The checker SHALL accept an attached comment whose raw text starts with `//aip:verifies` as a citation carrying one or more space-separated scenario IDs, each resolved against a `#### Scenario: <ID>` header (the ID followed by a space or end of line) outside code fences in a canonical `openspec/specs/*/spec.md` or in-flight `openspec/changes/*/specs/*/spec.md`, never an archived change. The `spec:` citation form SHALL keep its behaviour.
@@ -104,7 +134,7 @@ The checker SHALL accept an attached comment whose raw text starts with `//aip:v
 
 ### Requirement: Diff-scoped attribution
 
-`ateam test-spec --base <ref>` SHALL report a missing or malformed citation only for a supported test whose span (attached comments through its last line) contains a line changed between the merge base of `<ref>` and the working tree, or that lies in an untracked file. Unresolved target and source parse diagnostics SHALL apply to all discovered tests. Without `--base` every discovered test SHALL be checked.
+`ateam test-spec --base <ref>` SHALL report a missing or malformed citation only for a supported test whose span (attached comments through its last line) contains a line changed between the merge base of `<ref>` and the working tree, or that lies in an untracked file. Unresolved target and source parse diagnostics SHALL apply to all discovered tests; unsupported test wrappers only to changed or untracked files. Without `--base` every discovered test SHALL be checked.
 
 #### Scenario: Legacy tests outside the diff
 
@@ -130,6 +160,11 @@ The checker SHALL accept an attached comment whose raw text starts with `//aip:v
 
 - **WHEN** `<ref>` is unknown, the root is not a git work tree, or the clone is too shallow to hold the merge base of `<ref>` and `HEAD`
 - **THEN** `ateam test-spec --base <ref>` exits 2 naming the ref and how to fetch it, and reports no diagnostics, never falling back to a full or empty scope
+
+#### Scenario: Unsupported wrapper outside the diff
+
+- **WHEN** an unchanged file at `<ref>` imports `test` from `node:test` and the working tree changes another file
+- **THEN** `ateam test-spec --base <ref>` does not report that import, while changing any line of that file or running without `--base` reports it
 
 ### Requirement: Rust test declarations
 

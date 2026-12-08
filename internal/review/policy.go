@@ -3,7 +3,6 @@ package review
 
 import (
 	"crypto/sha256"
-	"encoding/json"
 	"fmt"
 	"path"
 	"strings"
@@ -17,11 +16,7 @@ type Policy struct {
 	Owners         []string `json:"owners,omitempty"`
 	ReviewAuthors  []string `json:"review_authors,omitempty"`
 	ReviewerChecks []string `json:"reviewer_checks,omitempty"`
-	// DeprecatedRequiredChecks is the pre-#336 name of ReviewerChecks, kept so
-	// existing policies parse; ParsePolicy folds it into ReviewerChecks.
-	// shortcut: alias accepted through v0.4.x, remove in v0.5.0 (#336).
-	DeprecatedRequiredChecks []string `json:"required_checks,omitempty"`
-	CrossProvider            bool     `json:"cross_provider"`
+	CrossProvider  bool     `json:"cross_provider"`
 	// ModelTiers and EffortBands rank runs for merge-check (ADR 0002). A policy may
 	// declare only these; Models, Routes and the lists above serve the dormant
 	// route/check path and are then absent.
@@ -125,24 +120,7 @@ func ParsePolicy(data []byte) (Policy, error) {
 	if err := decodeJSON(data, &p); err != nil {
 		return p, err
 	}
-	// Presence, not length: decodeJSON rejects null, so an empty array still
-	// counts as setting the key.
-	if p.DeprecatedRequiredChecks != nil {
-		if p.ReviewerChecks != nil {
-			return p, fmt.Errorf("set reviewer_checks or required_checks, not both")
-		}
-		p.ReviewerChecks, p.DeprecatedRequiredChecks = p.DeprecatedRequiredChecks, nil
-	}
 	return p, ValidatePolicy(p)
-}
-
-// PolicyUsesDeprecatedKeys reports whether a policy's bytes still set
-// required_checks, the deprecated name of reviewer_checks.
-func PolicyUsesDeprecatedKeys(data []byte) bool {
-	var keys struct {
-		RequiredChecks json.RawMessage `json:"required_checks"`
-	}
-	return json.Unmarshal(data, &keys) == nil && keys.RequiredChecks != nil
 }
 
 // PolicyDigest binds evidence to the exact governing policy bytes.

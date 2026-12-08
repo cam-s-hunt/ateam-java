@@ -270,14 +270,27 @@ func TestRunKillsTaskProcessGroupAtDeadline(t *testing.T) {
 		t.Fatalf("child pid %q: %v", raw, err)
 	}
 	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
-	// The orphaned sleep is reaped by init once killed; allow a moment for that.
+	// The orphaned sleep is reaped by init once killed; allow a moment for that. A CI container's PID 1 may never
+	// reap (act_runner's is tail -f /dev/null), so a killed child stays a zombie, which counts as gone (#736).
 	deadline := time.Now().Add(3 * time.Second)
-	for syscall.Kill(pid, 0) == nil {
+	for syscall.Kill(pid, 0) == nil && !isZombie(t, pid) {
 		if time.Now().After(deadline) {
 			t.Fatalf("the task's child %d still runs after Run returned", pid)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+}
+
+// isZombie reports whether pid has exited but is not yet reaped: its state in /proc/<pid>/stat, the field after the
+// parenthesised command name, is Z. Without /proc (macOS, where launchd reaps orphans) it reports false.
+func isZombie(t *testing.T, pid int) bool {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
+	if err != nil {
+		return false
+	}
+	i := strings.LastIndex(string(raw), ") ") // the command name may itself hold ") "
+	return i >= 0 && strings.HasPrefix(string(raw)[i+2:], "Z")
 }
 
 // spec: openspec/specs/harness/spec.md#Requirement: Task target discovery and validation

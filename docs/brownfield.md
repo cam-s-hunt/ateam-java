@@ -160,7 +160,7 @@ summary, and `ateam state pickup` prints it on demand.
 
 ## 5. Gate new tests first
 
-`ateam test-spec` fails on every uncited `Test`/`Fuzz`/`Example` and Vitest test, so a repository with years of tests
+`ateam test-spec` fails on every uncited `Test`/`Fuzz`/`Example`, Vitest and Playwright test, and on every file importing `test` from another runner such as `node:test` or Jest, so a repository with years of tests
 fails it on day one. Start with the diff scope in your pull-request CI:
 
 ```yaml

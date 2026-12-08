@@ -22,7 +22,8 @@ import (
 // inherit this environment, or let them read the developer's home directory.
 func TestMain(m *testing.M) {
 	// An agy shell's ANTIGRAVITY_* variables resolve the caller and session (#540); the tests that need them set them.
-	for _, k := range []string{"ATEAM_HOOK_SCOPE", "ANTIGRAVITY_AGENT", "ANTIGRAVITY_CONVERSATION_ID"} {
+	// A Gitea Actions runner exports GITHUB_API_URL as its own API, which forge detection reads (#736).
+	for _, k := range []string{"ATEAM_HOOK_SCOPE", "ANTIGRAVITY_AGENT", "ANTIGRAVITY_CONVERSATION_ID", "GITHUB_API_URL"} {
 		if err := os.Unsetenv(k); err != nil {
 			panic(err)
 		}

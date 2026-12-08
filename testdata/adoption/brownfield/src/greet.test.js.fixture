@@ -1,0 +1,6 @@
+import { expect, it } from 'vitest';
+import { greet } from './greet.js';
+
+it('greets a stranger when no name is given', () => {
+  expect(greet('')).toBe('Hello, stranger!');
+});

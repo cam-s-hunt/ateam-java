@@ -1,0 +1,8 @@
+{
+  "name": "@adoption/core",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "tsc -p tsconfig.json"
+  }
+}

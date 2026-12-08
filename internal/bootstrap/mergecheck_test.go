@@ -918,7 +918,7 @@ func TestMergeCheckReview(t *testing.T) {
 }
 
 var (
-	requiredNeeds         = []string{"verify"}
+	requiredNeeds         = []string{"verify", "adoption"}
 	mergeCheckPermissions = map[string]string{"contents": "read", "issues": "read", "pull-requests": "read"}
 	// The GitHub probe also reads the head's Merge check check run (#359); Gitea
 	// reads commit statuses under contents: read.
@@ -974,7 +974,7 @@ func awaitingProbeViolations(jobs map[string]ciJob, perms map[string]string) []s
 }
 
 // ciJobNames are the required-check names each ci.yml job reports when it runs.
-var ciJobNames = map[string]string{"verify": "Verify", "required": "Required"}
+var ciJobNames = map[string]string{"verify": "Verify", "adoption": "Adoption", "required": "Required"}
 
 // draftName is the job name the merge-gate spec requires: a skipped draft job
 // must not carry its required-check name, or GitHub counts the skip as passing (#250).
@@ -1033,20 +1033,26 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps: [{run: task verify}]
+  adoption:
+    name: ${{ github.event.pull_request.draft && 'Adoption (draft, skipped)' || 'Adoption' }}
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps: [{run: task adoption:check}]
   required:
     name: ${{ github.event.pull_request.draft && 'Required (draft, skipped)' || 'Required' }}
     runs-on: ubuntu-24.04
-    needs: [verify]
+    needs: [verify, adoption]
     if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     steps:
       - name: Require every needed job to succeed
         env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
+          RESULTS: verify=${{ needs.verify.result }} adoption=${{ needs.adoption.result }}
         run: |
           echo "needed job results: ${RESULTS:-<none>}"
           if [ -z "$RESULTS" ]; then echo "no needed jobs reported"; exit 1; fi
           for r in $RESULTS; do
-            if [ "$r" != "success" ]; then echo "required check did not succeed: $r"; exit 1; fi
+            if [ "${r#*=}" != "success" ]; then echo "required check did not succeed: $r"; exit 1; fi
           done
 `
 	if v := ciWorkflowViolations(t, []byte(good)); len(v) > 0 {
@@ -1064,8 +1070,14 @@ jobs:
 		name, old, repl string
 		wants           []string
 	}{
-		{"required needs nothing", "needs: [verify]", "needs: []",
+		{"required needs nothing", "needs: [verify, adoption]", "needs: []",
 			[]string{"job required", "verify is missing"}},
+		{"required drops adoption", "needs: [verify, adoption]", "needs: [verify]",
+			[]string{"job required", "adoption is missing"}},
+		{"adoption runs on drafts", "    if: github.event_name != 'pull_request' || !github.event.pull_request.draft\n    runs-on: ubuntu-24.04\n    timeout-minutes: 30\n", "    runs-on: ubuntu-24.04\n    timeout-minutes: 30\n",
+			[]string{"job adoption", "drafts skip it"}},
+		{"adoption keeps its name on a draft", "    name: ${{ github.event.pull_request.draft && 'Adoption (draft, skipped)' || 'Adoption' }}\n", "    name: Adoption\n",
+			[]string{"job adoption", "no Adoption check run"}},
 		{"merge-check back in ci.yml", "  required:\n", "  merge-check: {runs-on: ubuntu-24.04, steps: [{run: scripts/merge-check.sh}]}\n  required:\n",
 			[]string{"job merge-check is in ci.yml", "merge-check.yml"}},
 		{"write permission on a job", "    timeout-minutes: 15\n", "    timeout-minutes: 15\n    permissions:\n      issues: write\n",
@@ -1084,17 +1096,25 @@ jobs:
 			[]string{"job verify", "push to main"}},
 		{"required keeps its name on a draft", "    name: ${{ github.event.pull_request.draft && 'Required (draft, skipped)' || 'Required' }}\n", "    name: Required\n",
 			[]string{"job required", "no Required check run"}},
-		{"step exits 0 for skipped", `if [ "$r" != "success" ]`, `if [ "$r" != "success" ] && [ "$r" != "skipped" ]`,
-			[]string{"job required", "exits 0", "skipped"}},
-		{"step reads verify alone", "${{ join(needs.*.result, ' ') }}", "${{ needs.verify.result }}",
-			[]string{"job required", "does not take its results from needs.*.result"}},
+		{"step exits 0 for skipped", `if [ "${r#*=}" != "success" ]`, `if [ "${r#*=}" != "success" ] && [ "${r#*=}" != "skipped" ]`,
+			[]string{"job required", "exits 0", "verify=skipped"}},
+		{"step exits 0 for an empty result", `if [ "${r#*=}" != "success" ]`, `if [ -n "${r#*=}" ] && [ "${r#*=}" != "success" ]`,
+			[]string{"job required", "exits 0 for verify= adoption=success;"}},
+		{"step reads needs.* (#735)", "verify=${{ needs.verify.result }}", "${{ join(needs.*.result, ' ') }}",
+			[]string{"job required", "needs.* filter empty", "verify=${{ needs.verify.result }} 0 times"}},
+		{"step reads verify unlabelled", "verify=${{ needs.verify.result }}", "${{ needs.verify.result }}",
+			[]string{"job required", "verify=${{ needs.verify.result }} 0 times"}},
+		{"step reads verify twice", "verify=${{ needs.verify.result }}", "verify=${{ needs.verify.result }} verify=${{ needs.verify.result }}",
+			[]string{"job required", "verify=${{ needs.verify.result }} 2 times"}},
+		{"a needed job left unread", "needs: [verify, adoption]", "needs: [verify, adoption, lint]",
+			[]string{"job required", "lint=${{ needs.lint.result }} 0 times"}},
 		{"ready type missing", "types: [opened, synchronize, reopened, ready_for_review]", "types: [opened, synchronize, reopened]",
 			[]string{"pull_request", "ready_for_review"}},
 		{"ready_for_review run cancels the same head", "  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'ready_for_review' }}\n", "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n",
 			[]string{"cancel-in-progress", "ready_for_review", "failed Required"}},
 		{"cancel-in-progress unconditionally", "  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'ready_for_review' }}\n", "  cancel-in-progress: true\n",
 			[]string{"cancel-in-progress", "ready_for_review"}},
-		{"a fourth job on the moving label", "jobs:\n", "jobs:\n  lint: {runs-on: ubuntu-latest, steps: [{run: echo}]}\n",
+		{"another job on the moving label", "jobs:\n", "jobs:\n  lint: {runs-on: ubuntu-latest, steps: [{run: echo}]}\n",
 			[]string{"job lint", "ubuntu-latest", "ubuntu-24.04"}},
 		{"verify on a list of labels", "    if: github.event_name != 'pull_request' || !github.event.pull_request.draft\n    runs-on: ubuntu-24.04\n    timeout-minutes: 15\n", "    if: github.event_name != 'pull_request' || !github.event.pull_request.draft\n    runs-on: [self-hosted, ubuntu-24.04]\n    timeout-minutes: 15\n",
 			[]string{"job verify", "[self-hosted ubuntu-24.04]"}},
@@ -1450,7 +1470,8 @@ func requiredResultSets() []map[string]string {
 	for _, j := range requiredNeeds {
 		sets[0][j] = "success"
 	}
-	for _, bad := range []string{"failure", "cancelled", "skipped"} {
+	// "" is a result that evaluates empty, as Gitea 28.4 evaluates a needs.* filter (#735).
+	for _, bad := range []string{"failure", "cancelled", "skipped", ""} {
 		for _, j := range requiredNeeds {
 			set := maps.Clone(sets[0])
 			set[j] = bad
@@ -1463,28 +1484,25 @@ func requiredResultSets() []map[string]string {
 var ghExpression = regexp.MustCompile(`\$\{\{\s*(.*?)\s*\}\}`)
 
 var (
-	joinNeedsResults = regexp.MustCompile(`^join\(\s*needs\.\*\.result\s*(?:,\s*'([^']*)'\s*)?\)$`)
-	oneNeedResult    = regexp.MustCompile(`^needs\.([A-Za-z0-9_-]+)\.result$`)
+	// needsFilter matches any needs.* object filter, which Gitea 28.4 evaluates
+	// empty (#735), so Required must never read one.
+	needsFilter   = regexp.MustCompile(`needs\.\*`)
+	oneNeedResult = regexp.MustCompile(`^needs\.([A-Za-z0-9_-]+)\.result$`)
 )
 
-func evalNeedsExpression(expr string, needs []string, results map[string]string) (string, bool) {
-	if m := joinNeedsResults.FindStringSubmatch(expr); m != nil {
-		sep := ","
-		if strings.Contains(expr, "'") {
-			sep = m[1]
-		}
-		var rs []string
-		for _, j := range needs {
-			if r, ok := results[j]; ok {
-				rs = append(rs, r)
-			}
-		}
-		return strings.Join(rs, sep), true
-	}
+// evalNeedsExpression evaluates the one expression form Required may carry,
+// needs.<job>.result; a job missing from results evaluates empty, as Gitea does.
+func evalNeedsExpression(expr string, results map[string]string) (string, bool) {
 	if m := oneNeedResult.FindStringSubmatch(expr); m != nil {
 		return results[m[1]], true
 	}
 	return "", false
+}
+
+// labelledNeedRead matches the read Required must carry for job j: j=${{ needs.j.result }}.
+func labelledNeedRead(j string) *regexp.Regexp {
+	q := regexp.QuoteMeta(j)
+	return regexp.MustCompile(`(?:^|[\s"'])` + q + `=\$\{\{\s*needs\.` + q + `\.result\s*\}\}`)
 }
 
 func requiredStepViolations(t *testing.T, req ciJob, needs []string) []string {
@@ -1524,20 +1542,23 @@ func requiredStepViolations(t *testing.T, req ciJob, needs []string) []string {
 			texts = append(texts, fmt.Sprint(v))
 		}
 	}
-	readsAll := false
 	for _, text := range texts {
 		for _, m := range ghExpression.FindAllStringSubmatch(text, -1) {
-			if joinNeedsResults.MatchString(m[1]) {
-				readsAll = true
-			}
-			if _, ok := evalNeedsExpression(m[1], needs, nil); !ok {
-				out = append(out, fmt.Sprintf("ci.yml: job required carries the expression ${{ %s }}, which the test cannot evaluate; the merge-gate spec requires its step to read join(needs.*.result, ...)", m[1]))
+			switch _, ok := evalNeedsExpression(m[1], nil); {
+			case needsFilter.MatchString(m[1]):
+				out = append(out, fmt.Sprintf("ci.yml: job required reads ${{ %s }}; Gitea 28.4 evaluates a needs.* filter empty (#735), so the merge-gate spec requires each needed job read by name as <job>=${{ needs.<job>.result }}", m[1]))
+				runnable = false
+			case !ok:
+				out = append(out, fmt.Sprintf("ci.yml: job required carries the expression ${{ %s }}, which the test cannot evaluate; the merge-gate spec requires its step to read only <job>=${{ needs.<job>.result }}", m[1]))
 				runnable = false
 			}
 		}
 	}
-	if !readsAll {
-		out = append(out, "ci.yml: job required: its step does not take its results from needs.*.result; the merge-gate spec requires it to read the result of every job it needs")
+	all := strings.Join(texts, "\n")
+	for _, j := range needs {
+		if n := len(labelledNeedRead(j).FindAllStringIndex(all, -1)); n != 1 {
+			out = append(out, fmt.Sprintf("ci.yml: job required reads %s=${{ needs.%s.result }} %d times; the merge-gate spec requires each job it needs read by name exactly once", j, j, n))
+		}
 	}
 	if !runnable {
 		return out
@@ -1554,7 +1575,7 @@ func requiredStepViolations(t *testing.T, req ciJob, needs []string) []string {
 		}
 		subst := func(text string) string {
 			return ghExpression.ReplaceAllStringFunc(text, func(e string) string {
-				v, _ := evalNeedsExpression(ghExpression.FindStringSubmatch(e)[1], needs, results)
+				v, _ := evalNeedsExpression(ghExpression.FindStringSubmatch(e)[1], results)
 				return v
 			})
 		}

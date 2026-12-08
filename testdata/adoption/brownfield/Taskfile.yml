@@ -1,0 +1,11 @@
+version: '3'
+tasks:
+  # The team's own scripts plus the ateam checks a brownfield project starts with: test-spec gates
+  # only tests changed since main (brownfield guide § 5). `ateam doctor --check` joins once the
+  # team has merged ateam's instructions into its own AGENTS.md; until then it lists the merge.
+  verify:
+    cmds:
+      - npm run lint
+      - npm test
+      - ateam state spec-check
+      - ateam test-spec --base main

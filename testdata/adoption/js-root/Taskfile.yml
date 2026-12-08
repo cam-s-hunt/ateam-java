@@ -1,0 +1,11 @@
+version: '3'
+tasks:
+  verify:
+    cmds:
+      - npm run lint --if-present
+      - npm run check --if-present
+      - npm test
+      - npm run build --if-present
+      - ateam state spec-check
+      - ateam test-spec
+      - ateam doctor --check

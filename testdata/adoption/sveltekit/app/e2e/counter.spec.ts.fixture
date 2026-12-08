@@ -1,0 +1,8 @@
+import { expect, test } from '@playwright/test';
+
+// spec: openspec/specs/counter/spec.md#Requirement: Counter
+test('adds one on click', async ({ page }) => {
+	await page.goto('/');
+	await page.getByRole('button', { name: 'Add one' }).click();
+	await expect(page.getByText('Count: 1')).toBeVisible();
+});

@@ -1,0 +1,9 @@
+import { describe, expect, it } from 'vitest';
+import { total } from './totals.js';
+
+describe('total', () => {
+  // spec: openspec/specs/totals/spec.md#Requirement: Order totals
+  it('skips void lines', () => {
+    expect(total([{ amount: 3 }, { amount: 4, void: true }, { amount: 5 }])).toBe(8);
+  });
+});

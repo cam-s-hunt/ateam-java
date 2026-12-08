@@ -1,0 +1,7 @@
+import { expect, it } from 'vitest';
+import { greet } from './greet.js';
+
+// spec: openspec/specs/greeting/spec.md#Requirement: Greeting by name
+it('greets by name', () => {
+  expect(greet('Ada')).toBe('Hello, Ada!');
+});

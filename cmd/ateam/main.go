@@ -771,7 +771,6 @@ func runDoctor(repoRoot string, args []string) int {
 	buildProvenance, warnings := bootstrap.BuildProvenanceStatus(context.Background(), repoRoot, fullRev, headSHA, bootstrap.RunningBinaryPath())
 	warnings = append(warnings, bootstrap.CheckUnarchivedOpenSpecChanges(repoRoot)...)
 	warnings = append(warnings, bootstrap.CheckMergeMethodDocs(repoRoot)...)
-	warnings = append(warnings, bootstrap.CheckDeprecatedPolicyKeys(repoRoot)...)
 	warnings = append(warnings, bootstrap.CheckReferenceTiers(repoRoot)...)
 	warnings = append(warnings, bootstrap.CheckHostConfigModels(repoRoot)...)
 	warnings = append(warnings, bootstrap.CheckRelativeCommandPaths(repoRoot)...)

@@ -1,0 +1,9 @@
+import { describe, expect, it } from 'vitest';
+import { slug } from './slug';
+
+describe('slug', () => {
+  // spec: openspec/specs/slug/spec.md#Requirement: Title slugs
+  it('joins words with single hyphens', () => {
+    expect(slug('  Hello,  World! ')).toBe('hello-world');
+  });
+});
