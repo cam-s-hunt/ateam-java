@@ -195,6 +195,14 @@ func appendEventBounded(root string, ev MetricsEvent, budget time.Duration) erro
 	return appendEventUnderLock(root, ev)
 }
 
+// metricsLeafOpen opens one leaf of the metrics directory without following symlinks, under the fd of the
+// directory the Root already bounded inside the checkout. It is a variable so a test can deterministically
+// interleave a leaf replacement between classification (enumeration, or the directory open) and this open —
+// the window a static symlink fixture cannot reach.
+var metricsLeafOpen = func(dirfd int, name string, flags int, perm uint32) (int, error) {
+	return syscall.Openat(dirfd, name, flags, perm)
+}
+
 func appendEventUnderLock(root string, ev MetricsEvent) error {
 	// The off switch is checked here, under the append lock, so every caller observes a disable that
 	// preceded the write: a snapshot read before a slow forge round-trip (the board approval path) must
@@ -210,13 +218,16 @@ func appendEventUnderLock(root string, ev MetricsEvent) error {
 	if err != nil {
 		return err
 	}
-	// All metrics I/O goes through a checkout-rooted Root: every path component is opened with
-	// O_NOFOLLOW and links that resolve out of the checkout are refused, so a metrics/ directory — or a
-	// log leaf — replaced by a symlink cannot redirect the write elsewhere. The descriptor the regular
-	// check below validates is the descriptor written to, closing the check-then-reopen gap the old
-	// path Lstat left. Writer and reader share one validity rule: a log is a regular file directly in
-	// metrics/, and a symlink leaf is not a log to either side — the reader skips it, so the append
-	// below must refuse it first or an in-checkout link would take events to where stats never looks.
+	// Containment for the metrics directory comes from the checkout-rooted Root; the leaf rule is then
+	// enforced by the open itself, not by a check before it. Rooted opens deliberately follow
+	// in-checkout symlinks, so a leaf swapped between a pre-open check and the open could carry the
+	// write through a link — and with O_CREAT, creation would go through a dangling link's target too.
+	// Instead the directory is opened through the Root (bounds it inside the checkout, O_DIRECTORY refuses
+	// a planted FIFO or other non-directory), and the leaf is opened with a single no-follow openat under
+	// that directory's descriptor: a leaf that is — or has become — a symlink fails with ELOOP, a dangling
+	// one creates nothing, and the descriptor the regular check below validates is the descriptor written
+	// to. Writer and reader share one validity rule: a log is a regular file directly in metrics/, and a
+	// symlink leaf is not a log to either side.
 	rootDir, err := os.OpenRoot(root)
 	if err != nil {
 		return err
@@ -225,25 +236,29 @@ func appendEventUnderLock(root string, ev MetricsEvent) error {
 	if err := rootDir.MkdirAll("metrics", 0o755); err != nil {
 		return err
 	}
-	// O_NONBLOCK keeps a planted FIFO from stalling the hook on open; the descriptor check then refuses
-	// it (or any other non-regular entry) instead of writing through. The name is one safe component, so
-	// the joined path cannot leave metrics/.
-	name := metricsLogName(ev.Session)
-	logPath := filepath.Join("metrics", name)
-	// The rooted open follows in-checkout symlinks, so a linked leaf has to be refused here, before the
-	// append: linking it to a real file would hide the event from the rollup, and dangling it would
-	// create the target through the link. A leaf swapped in after this check is judged as opened.
-	if info, err := rootDir.Lstat(logPath); err == nil {
-		if info.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("metrics log %s is a symlink; logs must be regular files directly in metrics/", name)
-		}
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
-	f, err := rootDir.OpenFile(logPath, os.O_CREATE|os.O_RDWR|syscall.O_NONBLOCK, 0o644)
+	dirFile, err := rootDir.OpenFile("metrics", os.O_RDONLY|syscall.O_DIRECTORY, 0)
 	if err != nil {
 		return err
 	}
+	defer dirFile.Close()
+	if info, err := dirFile.Stat(); err != nil {
+		return err
+	} else if !info.IsDir() {
+		return fmt.Errorf("metrics is not a directory")
+	}
+	// The name is one safe single component, so the openat stays under the contained directory fd.
+	// O_NONBLOCK keeps a planted FIFO from stalling the hook; the descriptor check then refuses it (or
+	// any other non-regular entry) instead of writing through.
+	name := metricsLogName(ev.Session)
+	fd, err := metricsLeafOpen(int(dirFile.Fd()), name,
+		syscall.O_RDWR|syscall.O_CREAT|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o644)
+	if err != nil {
+		if errors.Is(err, syscall.ELOOP) {
+			return fmt.Errorf("metrics log %s is a symlink; logs must be regular files directly in metrics/", name)
+		}
+		return err
+	}
+	f := os.NewFile(uintptr(fd), filepath.Join("metrics", name))
 	defer f.Close()
 	if info, err := f.Stat(); err != nil {
 		return err
@@ -270,14 +285,15 @@ func appendEventUnderLock(root string, ev MetricsEvent) error {
 // ReadEvents reads every metrics/*.jsonl file and returns its events merge-sorted by timestamp, so the rollup
 // sees one coherent history across sessions and machines. A missing directory (or checkout) is empty, not an
 // error. Lines that are not valid JSON or carry no event name are skipped rather than failing the read, so one
-// torn line cannot hide the rest of the history. The directory is enumerated through a checkout-rooted Root and
-// listed literally, not globbed: a checkout path can carry glob metacharacters (client[west] and the like)
-// that Glob would misread as a pattern and match nothing, while the rooted open refuses a metrics/ directory
-// swapped for a symlink out of the checkout instead of reading the target. Only regular entries directly in
-// metrics/ are logs — never directories, symlinks or other files — and the metrics/ directory and each
-// log's descriptor are validated after a nonblocking open, so a planted FIFO cannot stall the read (a
-// FIFO opens immediately without a writer, and the descriptor check refuses it) and a path swapped in
-// after enumeration is judged as opened, not as listed.
+// torn line cannot hide the rest of the history. The metrics directory is opened through a checkout-rooted
+// Root with O_DIRECTORY, so a planted FIFO or other non-directory fails immediately instead of stalling the
+// read, and a metrics/ swapped for a symlink out of the checkout is refused instead of the target being
+// read; the directory is then listed literally, not globbed: a checkout path can carry glob
+// metacharacters (client[west] and the like) that Glob would misread as a pattern and match nothing.
+// Only regular entries directly in metrics/ are logs — never directories, symlinks or other files — and
+// each listed leaf is opened with a no-follow openat under that directory's descriptor, so a leaf swapped
+// between enumeration and open fails with ELOOP and is skipped: stats only ever reads files it opened as
+// regular, and a symlink leaf is not a log to the read side either, matching the write side's refusal.
 func ReadEvents(root string) ([]MetricsEvent, error) {
 	rootDir, err := os.OpenRoot(root)
 	if err != nil {
@@ -287,10 +303,7 @@ func ReadEvents(root string) ([]MetricsEvent, error) {
 		return nil, err
 	}
 	defer rootDir.Close()
-	// O_NONBLOCK on the directory itself for the same reason as the log opens below: opening a FIFO
-	// for reading without it blocks until some writer shows up, stalling stats before the descriptor
-	// check can diagnose it.
-	metrics, err := rootDir.OpenFile("metrics", os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	metrics, err := rootDir.OpenFile("metrics", os.O_RDONLY|syscall.O_DIRECTORY, 0)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, nil
@@ -312,13 +325,15 @@ func ReadEvents(root string) ([]MetricsEvent, error) {
 		if !entry.Type().IsRegular() || !strings.HasSuffix(entry.Name(), ".jsonl") {
 			continue
 		}
-		f, err := rootDir.OpenFile(filepath.Join("metrics", entry.Name()), os.O_RDONLY|syscall.O_NONBLOCK, 0)
+		fd, err := metricsLeafOpen(int(metrics.Fd()), entry.Name(),
+			syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 		if err != nil {
-			if os.IsNotExist(err) {
-				continue // removed between enumeration and open
+			if errors.Is(err, syscall.ELOOP) || errors.Is(err, fs.ErrNotExist) {
+				continue // linked or removed between enumeration and open
 			}
 			return nil, err
 		}
+		f := os.NewFile(uintptr(fd), filepath.Join("metrics", entry.Name()))
 		if info, err := f.Stat(); err != nil {
 			_ = f.Close()
 			return nil, err

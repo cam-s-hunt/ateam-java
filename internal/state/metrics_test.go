@@ -604,3 +604,116 @@ func TestReadEventsEnumeratesLiteralDirectoryAndSkipsNonLogs(t *testing.T) {
 		t.Fatalf("events = %+v, want only the real log under the bracketed checkout path", events)
 	}
 }
+
+// spec: harness / Local engagement cost-accounting events
+func TestAppendEventRefusesLeafSwappedToSymlinkBetweenClassificationAndOpen(t *testing.T) {
+	root := t.TempDir()
+	sink := filepath.Join(root, "sink.jsonl")
+	if err := os.WriteFile(sink, []byte("keep me\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(MetricsDir(root), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	leaf := MetricsSessionPath(root, "s-x")
+	if err := os.WriteFile(leaf, []byte(`{"ts":"2026-01-01T00:00:00Z","event":"turn-end","session":"s-x"}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Interleave the swap into the append's own open: the leaf is a regular file when the directory is
+	// opened and a symlink to a real file by the time the leaf is opened, the window a static fixture misses.
+	restore := metricsLeafOpen
+	metricsLeafOpen = func(dirfd int, name string, flags int, perm uint32) (int, error) {
+		if err := os.Remove(leaf); err != nil {
+			t.Error(err)
+		}
+		if err := os.Symlink(sink, leaf); err != nil {
+			t.Error(err)
+		}
+		return restore(dirfd, name, flags, perm)
+	}
+	defer func() { metricsLeafOpen = restore }()
+
+	if err := AppendEvent(root, MetricsEvent{Event: MetricsTurnEnd, Session: "s-x"}); err == nil {
+		t.Error("append to a leaf swapped to a symlink before open succeeded; want refusal")
+	}
+	if data, err := os.ReadFile(sink); err != nil || string(data) != "keep me\n" {
+		t.Errorf("sink = %q, %v; want it untouched — the event must not ride the leaf's link", data, err)
+	}
+}
+
+// spec: harness / Local engagement cost-accounting events
+func TestAppendEventDoesNotCreateThroughDanglingLeafSwappedInBeforeOpen(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(MetricsDir(root), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	leaf := MetricsSessionPath(root, "s-x")
+	if err := os.WriteFile(leaf, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(root, "never-created.jsonl")
+
+	restore := metricsLeafOpen
+	metricsLeafOpen = func(dirfd int, name string, flags int, perm uint32) (int, error) {
+		if err := os.Remove(leaf); err != nil {
+			t.Error(err)
+		}
+		if err := os.Symlink("../never-created.jsonl", leaf); err != nil {
+			t.Error(err)
+		}
+		return restore(dirfd, name, flags, perm)
+	}
+	defer func() { metricsLeafOpen = restore }()
+
+	if err := AppendEvent(root, MetricsEvent{Event: MetricsTurnEnd, Session: "s-x"}); err == nil {
+		t.Error("append to a leaf dangling before open succeeded; want refusal")
+	}
+	if _, err := os.Lstat(target); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("lstat of the dangling link target: %v; want it never created through the link", err)
+	}
+}
+
+// spec: harness / Local engagement cost-accounting events
+func TestReadEventsSkipsLeafSwappedToSymlinkBetweenEnumerationAndOpen(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(MetricsDir(root), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	leafA := MetricsSessionPath(root, "s-1")
+	leafB := MetricsSessionPath(root, "s-2")
+	if err := os.WriteFile(leafA, []byte(`{"ts":"2026-01-01T00:00:00Z","event":"turn-end","session":"s-1"}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(leafB, []byte(`{"ts":"2026-01-01T00:00:01Z","event":"turn-end","session":"s-2"}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rogue := filepath.Join(root, "rogue.jsonl")
+	if err := os.WriteFile(rogue, []byte(`{"ts":"2026-01-02T00:00:00Z","event":"turn-end","session":"s-rogue"}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Interleave the swap into the read's own open: s-2's leaf is regular at enumeration and a link to
+	// the rogue file by the time it is opened, so stats must skip it rather than read the target.
+	restore := metricsLeafOpen
+	metricsLeafOpen = func(dirfd int, name string, flags int, perm uint32) (int, error) {
+		if name == filepath.Base(leafB) {
+			if err := os.Remove(leafB); err != nil {
+				t.Error(err)
+			}
+			if err := os.Symlink(rogue, leafB); err != nil {
+				t.Error(err)
+			}
+		}
+		return restore(dirfd, name, flags, perm)
+	}
+	defer func() { metricsLeafOpen = restore }()
+
+	events, err := ReadEvents(root)
+	if err != nil {
+		t.Fatalf("a leaf swapped to a link before open must skip, not fail, the read: %v", err)
+	}
+	if len(events) != 1 || events[0].Session != "s-1" {
+		t.Fatalf("events = %+v; want only the untouched s-1 log — stats must never read through a symlink leaf swapped in after enumeration", events)
+	}
+}
