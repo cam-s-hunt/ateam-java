@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 )
@@ -16,10 +17,50 @@ const (
 	MetricsHandoff      = "handoff"
 )
 
-// MetricsPath is the append-only engagement cost-accounting log under the gitignored .ateam/ directory. It stays
-// on the machine and is never committed.
-func MetricsPath(root string) string {
-	return filepath.Join(root, ".ateam", "metrics.jsonl")
+// MetricsDir is the version-controlled directory holding the engagement cost-accounting record: one append-only
+// JSONL file per session plus the sessionless bucket. It is deliberately not gitignored — projects commit the
+// files through their normal workflow, so a collecting agent reads usage from the repository alone and never
+// connects to the machine where an agent works.
+func MetricsDir(root string) string {
+	return filepath.Join(root, "metrics")
+}
+
+// MetricsSessionPath is the append-only JSONL log of one session. Per-session files mean concurrent machines
+// never share a file, so git merges never conflict.
+func MetricsSessionPath(root, session string) string {
+	return filepath.Join(MetricsDir(root), session+".jsonl")
+}
+
+// MetricsUnkeyedPath is the bucket for events no session keys — a board approval with no writer lease held, say.
+// It is named by hostname so machines appending to the same repository never share a file; the project commits
+// the result like any other tracked file.
+func MetricsUnkeyedPath(root string) string {
+	host, err := os.Hostname()
+	if err != nil || host == "" {
+		host = "unknown"
+	}
+	return filepath.Join(MetricsDir(root), "unkeyed-"+sanitizeHostName(host)+".jsonl")
+}
+
+// sanitizeHostName makes a hostname safe as a filename: one character per byte, filesystem-hostile characters
+// replaced with "-", truncated before the 255-byte name limit.
+func sanitizeHostName(host string) string {
+	var b strings.Builder
+	for _, r := range host {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '.', r == '_':
+			b.WriteRune(r)
+		default:
+			b.WriteByte('-')
+		}
+		if b.Len() >= 120 {
+			break
+		}
+	}
+	if b.Len() == 0 {
+		return "unknown"
+	}
+	return b.String()
 }
 
 // MetricsEvent is one entry of the cost-accounting log: a timestamped identity record of when work happened, under
@@ -38,10 +79,11 @@ type MetricsEvent struct {
 	Approver string    `json:"approver,omitempty"`
 }
 
-// AppendEvent appends one event as a single JSON line to the metrics log, creating .ateam/ when missing. The
-// append runs under the same state lock every other .ateam/ writer takes, so events serialize against the state
-// file's rewrite and against other appends. Callers on the hook path drop the error: a failing append never
-// changes a hook's output or exit status.
+// AppendEvent appends one event as a single JSON line to the session's file under the tracked metrics/
+// directory, creating it when missing; sessionless events go to the hostname-keyed unkeyed bucket. The append
+// runs under the same state lock every other writer takes, so events serialize against each other. Hooks only
+// write files and never run git — the project commits the metrics/ files through its normal workflow. Callers
+// on the hook path drop the error: a failing append never changes a hook's output or exit status.
 func AppendEvent(root string, ev MetricsEvent) error {
 	return WithLock(root, func() error {
 		return appendEventUnderLock(root, ev)
@@ -56,11 +98,15 @@ func appendEventUnderLock(root string, ev MetricsEvent) error {
 	if err != nil {
 		return err
 	}
-	dir := filepath.Join(root, ".ateam")
+	dir := MetricsDir(root)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(filepath.Join(dir, "metrics.jsonl"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	path := MetricsSessionPath(root, ev.Session)
+	if ev.Session == "" {
+		path = MetricsUnkeyedPath(root)
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {
 		return err
 	}
@@ -69,11 +115,30 @@ func appendEventUnderLock(root string, ev MetricsEvent) error {
 	return err
 }
 
-// ReadEvents returns the log's events in append order. A missing log is empty, not an error: the first event
-// creates it. Lines that are not valid JSON or carry no event name are skipped rather than failing the read, so
-// one torn line cannot hide the rest of the history.
+// ReadEvents reads every metrics/*.jsonl file and returns its events merge-sorted by timestamp, so the rollup
+// sees one coherent history across sessions and machines. A missing directory is empty, not an error. Lines
+// that are not valid JSON or carry no event name are skipped rather than failing the read, so one torn line
+// cannot hide the rest of the history.
 func ReadEvents(root string) ([]MetricsEvent, error) {
-	data, err := os.ReadFile(MetricsPath(root))
+	files, err := filepath.Glob(filepath.Join(MetricsDir(root), "*.jsonl"))
+	if err != nil {
+		return nil, err
+	}
+	sort.Strings(files)
+	var events []MetricsEvent
+	for _, path := range files {
+		fileEvents, err := readEventFile(path)
+		if err != nil {
+			return nil, err
+		}
+		events = append(events, fileEvents...)
+	}
+	sort.SliceStable(events, func(i, j int) bool { return events[i].Ts.Before(events[j].Ts) })
+	return events, nil
+}
+
+func readEventFile(path string) ([]MetricsEvent, error) {
+	data, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, nil

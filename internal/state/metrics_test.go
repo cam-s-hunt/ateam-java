@@ -20,9 +20,12 @@ func TestAppendEventAddsOneJSONLinePerCall(t *testing.T) {
 	if err := AppendEvent(root, MetricsEvent{Event: MetricsTurnEnd, Session: "s-1", Issue: 42}); err != nil {
 		t.Fatal(err)
 	}
-	data, err := os.ReadFile(MetricsPath(root))
+	data, err := os.ReadFile(MetricsSessionPath(root, "s-1"))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, ".ateam", "metrics.jsonl")); !os.IsNotExist(err) {
+		t.Errorf("events went to the old ignored .ateam/metrics.jsonl instead of the tracked metrics/ directory: %v", err)
 	}
 	if got := strings.TrimSpace(string(data)); strings.Count(got, "\n") != 1 {
 		t.Fatalf("log is not one JSON line per event: %q", data)
@@ -50,11 +53,74 @@ func TestAppendEventAddsOneJSONLinePerCall(t *testing.T) {
 }
 
 // spec: harness / Local engagement cost-accounting events
-func TestReadEventsMissingLogIsEmpty(t *testing.T) {
+func TestReadEventsMissingDirIsEmpty(t *testing.T) {
 	root := t.TempDir()
 	events, err := ReadEvents(root)
 	if err != nil || events != nil {
-		t.Fatalf("ReadEvents on a missing log = %v, %v; want nil, nil", events, err)
+		t.Fatalf("ReadEvents on a missing metrics directory = %v, %v; want nil, nil", events, err)
+	}
+}
+
+// spec: harness / Local engagement cost-accounting events
+func TestAppendEventSessionlessGoesToUnkeyedBucket(t *testing.T) {
+	root := t.TempDir()
+	if err := AppendEvent(root, MetricsEvent{Event: MetricsApproval, Change: "alpha", Approver: "Ann Owner"}); err != nil {
+		t.Fatal(err)
+	}
+	unkeyed := MetricsUnkeyedPath(root)
+	host, err := os.Hostname()
+	if err != nil || host == "" {
+		t.Fatalf("os.Hostname() = %q, %v", host, err)
+	}
+	if !strings.Contains(filepath.Base(unkeyed), "unkeyed-") || !strings.HasSuffix(unkeyed, ".jsonl") {
+		t.Fatalf("unkeyed bucket path = %q, want metrics/unkeyed-<hostname>.jsonl", unkeyed)
+	}
+	data, err := os.ReadFile(unkeyed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	events, err := ReadEvents(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 1 || events[0].Session != "" || events[0].Change != "alpha" {
+		t.Fatalf("events = %+v, want the one sessionless approval", events)
+	}
+	if strings.TrimSpace(string(data)) == "" {
+		t.Error("unkeyed bucket file is empty")
+	}
+}
+
+// spec: harness / Local engagement cost-accounting events
+func TestReadEventsMergeSortsAcrossSessionFiles(t *testing.T) {
+	root := t.TempDir()
+	base := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
+	// Append in an order that differs from timestamp order, across two session files.
+	for _, ev := range []MetricsEvent{
+		{Ts: base, Event: MetricsSessionStart, Session: "s-b"},
+		{Ts: base.Add(time.Hour), Event: MetricsTurnEnd, Session: "s-a"},
+		{Ts: base.Add(2 * time.Hour), Event: MetricsTurnEnd, Session: "s-b"},
+		{Ts: base.Add(30 * time.Minute), Event: MetricsHandoff, Session: "s-a"},
+	} {
+		if err := AppendEvent(root, ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	events, err := ReadEvents(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 4 {
+		t.Fatalf("events = %d, want 4 across two session files", len(events))
+	}
+	for i := 1; i < len(events); i++ {
+		if events[i-1].Ts.After(events[i].Ts) {
+			t.Fatalf("events not merge-sorted by timestamp: %v then %v", events[i-1].Ts, events[i].Ts)
+		}
+	}
+	if events[0].Session != "s-b" || events[1].Session != "s-a" || events[2].Session != "s-a" || events[3].Session != "s-b" {
+		t.Errorf("sessions in timestamp order = %v, %v, %v, %v; want s-b, s-a, s-a, s-b",
+			events[0].Session, events[1].Session, events[2].Session, events[3].Session)
 	}
 }
 
@@ -65,7 +131,7 @@ func TestReadEventsSkipsCorruptLines(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Append a torn tail line the way a crash mid-write would leave it.
-	f, err := os.OpenFile(MetricsPath(root), os.O_WRONLY|os.O_APPEND, 0o600)
+	f, err := os.OpenFile(MetricsSessionPath(root, "s-1"), os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {
 		t.Fatal(err)
 	}

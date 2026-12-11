@@ -24,6 +24,9 @@ func TestStatsHelpExitsZeroAndHasNoEffect(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, ".ateam")); !os.IsNotExist(err) {
 		t.Errorf("stats --help touched .ateam: %v", err)
 	}
+	if _, err := os.Stat(filepath.Join(dir, "metrics")); !os.IsNotExist(err) {
+		t.Errorf("stats --help touched metrics/: %v", err)
+	}
 	code, _ = captureStdout(t, func() int { return runStats(dir, []string{"nope"}) })
 	if code != 2 {
 		t.Errorf("runStats nope = %d, want 2 for an unexpected argument", code)
@@ -38,7 +41,10 @@ func TestStatsNoLogPrintsEmptyRollup(t *testing.T) {
 		t.Fatalf("runStats in a repo with no log = %d, want 0", code)
 	}
 	if _, err := os.Stat(filepath.Join(dir, ".ateam")); !os.IsNotExist(err) {
-		t.Errorf("stats wrote files in a repo with no log: %v", err)
+		t.Errorf("stats wrote .ateam in a repo with no metrics: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "metrics")); !os.IsNotExist(err) {
+		t.Errorf("stats wrote metrics/ in a repo with no metrics: %v", err)
 	}
 	var rollup struct {
 		Sessions *[]any         `json:"sessions"`

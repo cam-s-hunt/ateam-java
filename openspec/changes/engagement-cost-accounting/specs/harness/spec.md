@@ -37,13 +37,13 @@ The README and adoption documentation SHALL identify ATeam as an opinionated har
 #### Scenario: Describing the cost-accounting record
 
 - **WHEN** a reader evaluates the engagement cost-accounting record
-- **THEN** the adoption documentation states that it records local timing and identity events only, carries no prompt text, tokens or cost, stays on the machine, and is not evidence about harness effects
+- **THEN** the adoption documentation states that it records local timing and identity events only, carries no prompt text, tokens or cost, is committed only in the project's own repository, and is not evidence about harness effects
 
 ## ADDED Requirements
 
 ### Requirement: Local engagement cost-accounting events
 
-ATeam SHALL record turn-boundary, approval-outcome and handoff events as timestamped entries appended to a single log under the gitignored `.ateam/` directory, keyed by the session, agent, branch and head commit identities ATeam already holds. Events SHALL NOT contain prompt text, token counts or currency amounts, and no event data SHALL leave the machine or be committed.
+ATeam SHALL record turn-boundary, approval-outcome and handoff events as per-session timestamped JSONL files appended under the repository's version-controlled `metrics/` directory, keyed by the session, agent, branch and head commit identities ATeam already holds. Events SHALL NOT contain prompt text, token counts or currency amounts, and no event data SHALL leave the project's own git remote.
 
 #### Scenario: Turn boundaries recorded by default
 
@@ -64,20 +64,20 @@ ATeam SHALL record turn-boundary, approval-outcome and handoff events as timesta
 #### Scenario: No content, cost or egress
 
 - **WHEN** any event is written
-- **THEN** no prompt text, token count or currency amount appears in the log, the log stays inside the gitignored `.ateam/` directory, and nothing is sent off the machine
+- **THEN** no prompt text, token count or currency amount appears in the log, the files live only under the version-controlled `metrics/` directory, and nothing is sent to any service outside the project's own git remote
 
 ### Requirement: Stats rollup command
 
-`ateam stats` SHALL read the local metrics log and print one JSON object rolling events up per session — turn counts, durations, approvals and handoffs — and SHALL NOT write any file. A repository with no metrics log or no events SHALL print an empty rollup and exit 0. `ateam stats --help` SHALL print usage and exit 0 with no other effect, and top-level usage SHALL name the command.
+`ateam stats` SHALL read the metrics files under the repository's `metrics/` directory and print one JSON object rolling events up per session — turn counts, durations, approvals and handoffs — and SHALL NOT write any file. A repository with no metrics files or no events SHALL print an empty rollup and exit 0. `ateam stats --help` SHALL print usage and exit 0 with no other effect, and top-level usage SHALL name the command.
 
 #### Scenario: Rollup with events
 
 - **WHEN** `ateam stats` runs after recorded turns, approvals and handoffs
 - **THEN** it prints per-session rollups with turn counts, durations, approval counts and handoff counts, and writes no files
 
-#### Scenario: Rollup without a log
+#### Scenario: Rollup without metrics
 
-- **WHEN** `ateam stats` runs in a repository with no metrics log, or with an empty one
+- **WHEN** `ateam stats` runs in a repository with no metrics files, or with empty ones
 - **THEN** it prints an empty rollup with non-null empty shapes and exits 0
 
 #### Scenario: Help on the command

@@ -49,16 +49,16 @@ func TestHookMetricsDisabledAppendsNothing(t *testing.T) {
 	if _, err := Handle(dir, "turn-end", strings.NewReader(`{"session_id":"s-1"}`)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(state.MetricsPath(dir)); !os.IsNotExist(err) {
-		t.Errorf("metrics log created despite the off switch: %v", err)
+	if _, err := os.Stat(state.MetricsDir(dir)); !os.IsNotExist(err) {
+		t.Errorf("metrics directory created despite the off switch: %v", err)
 	}
 }
 
 // spec: harness / Local engagement cost-accounting events
 func TestHookFailingAppendKeepsOutputAndExit(t *testing.T) {
 	dir := t.TempDir()
-	// Make the log path unopenable for writing: every append fails with EISDIR.
-	if err := os.MkdirAll(state.MetricsPath(dir), 0o755); err != nil {
+	// Make the session log path unopenable for writing: every append fails with EISDIR.
+	if err := os.MkdirAll(state.MetricsSessionPath(dir, "s-1"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	out, err := Handle(dir, "session-start", strings.NewReader(`{"session_id":"s-1"}`))
@@ -82,7 +82,7 @@ func TestProbeAppendsNothing(t *testing.T) {
 	if _, err := Probe(dir, "turn-end"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(state.MetricsPath(dir)); !os.IsNotExist(err) {
+	if _, err := os.Stat(state.MetricsDir(dir)); !os.IsNotExist(err) {
 		t.Errorf("doctor probe appended metrics events: %v", err)
 	}
 }
