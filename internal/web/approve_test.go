@@ -514,11 +514,15 @@ func TestApproveCreditsOnlyTheMatchingCurrentLease(t *testing.T) {
 // spec: harness / Local engagement cost-accounting events
 func TestApproveRevalidatesBranchAndLeaseAtCompletion(t *testing.T) {
 	// The forge round-trip can take a minute: the branch or writer lease that the request-time snapshot
-	// saw may have changed while the forge answered. Completion decides from the live checkout, not the
-	// snapshot: a branch that moved or a lease gone stale, replaced or expired mid-approval lands the
-	// event unkeyed and unnamed, however it would have been credited at request time.
+	// saw may have changed while the forge answered. Attribution is bound at both ends from the live
+	// checkout, not off the snapshot: a branch that moved on or off, or a lease gone stale, replaced or
+	// expired mid-approval, lands the event unkeyed and unnamed — however it would have been credited
+	// at either single end alone. A writer replaced mid-approval is a different writer, so the event
+	// goes unkeyed rather than crediting the replacement. The issue rides only while the task lease
+	// behind the request-time association still holds at completion.
 	cases := []struct {
 		name      string
+		startBr   string
 		flip      func(t *testing.T, root string)
 		wantSess  string
 		wantAgent string
@@ -528,6 +532,14 @@ func TestApproveRevalidatesBranchAndLeaseAtCompletion(t *testing.T) {
 			name: "branch switched mid-approval",
 			flip: func(t *testing.T, root string) {
 				seedApproveState(t, root, "claude/other", &state.WriterLease{Agent: "claude", SessionID: "s-2", LastSeen: time.Now().UTC()})
+			},
+			wantSess: "", wantAgent: "", wantIssue: 0,
+		},
+		{
+			name:    "branch moves onto the approved branch mid-approval",
+			startBr: "claude/other",
+			flip: func(t *testing.T, root string) {
+				seedApproveState(t, root, "claude/alpha", &state.WriterLease{Agent: "claude", SessionID: "s-1", LastSeen: time.Now().UTC()})
 			},
 			wantSess: "", wantAgent: "", wantIssue: 0,
 		},
@@ -543,7 +555,7 @@ func TestApproveRevalidatesBranchAndLeaseAtCompletion(t *testing.T) {
 					t.Fatal(err)
 				}
 			},
-			wantSess: "s-2", wantAgent: "codex", wantIssue: 42,
+			wantSess: "", wantAgent: "", wantIssue: 0,
 		},
 		{
 			name: "writer lease expired mid-approval",
@@ -559,13 +571,26 @@ func TestApproveRevalidatesBranchAndLeaseAtCompletion(t *testing.T) {
 			},
 			wantSess: "", wantAgent: "", wantIssue: 0,
 		},
+		{
+			name: "task lease released mid-approval",
+			flip: func(t *testing.T, root string) {
+				if err := os.Remove(filepath.Join(root, ".ateam", "task-lease.json")); err != nil {
+					t.Fatal(err)
+				}
+			},
+			wantSess: "s-1", wantAgent: "claude", wantIssue: 0,
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			files := &fakeFiles{tree: approveTree(approveTasks)}
 			srv, h := approveServer(t, files)
 			root := srv.currentRepo()
-			seedApproveState(t, root, "claude/alpha", &state.WriterLease{Agent: "claude", SessionID: "s-1", LastSeen: time.Now().UTC()})
+			startBr := tc.startBr
+			if startBr == "" {
+				startBr = "claude/alpha"
+			}
+			seedApproveState(t, root, startBr, &state.WriterLease{Agent: "claude", SessionID: "s-1", LastSeen: time.Now().UTC()})
 			lease := `{"id":"lease-1","issue":42,"holder":"claude","expires_at":"2999-01-01T00:00:00Z","source":"test"}`
 			if err := os.WriteFile(filepath.Join(root, ".ateam", "task-lease.json"), []byte(lease), 0o600); err != nil {
 				t.Fatal(err)

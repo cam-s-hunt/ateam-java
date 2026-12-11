@@ -905,6 +905,7 @@ func (s *Server) handleOpenSpecApprove(w http.ResponseWriter, r *http.Request) {
 	}
 	root := s.currentRepo()
 	st, err := state.Load(root)
+	startBranch, _ := state.ReadFastGitHead(root)
 	s.mu.Unlock()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -989,32 +990,43 @@ func (s *Server) handleOpenSpecApprove(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
 	}
-	recordApprovalMetrics(root, st, req, head, login, s.now())
+	recordApprovalMetrics(root, st, startBranch, req, head, login, s.now())
 	writeJSON(w, http.StatusOK, map[string]string{"change": req.Change, "branch": req.Branch, "approved_by": login, "head": head})
 }
 
 // recordApprovalMetrics appends one cost-accounting event for a successful board approval, naming the change and
-// approver. Attribution is revalidated at completion, not read off the snapshot the handler took before the
-// forge calls: the checkout's branch can move and the writer lease can change hands during a round-trip that
-// takes up to 60 s, and crediting either off the stale snapshot would name a session that no longer holds the
-// work. The event is keyed only when the live branch (read straight from .git, no subprocess) still equals the
-// approved branch and the freshly loaded writer lease is still current; when that relationship is uncertain —
-// unreadable state, a detached or moved branch, an expired or incomplete lease — the event lands in the
-// sessionless unkeyed bucket with no issue, so a session on branch A is never credited for an approval of
-// branch B. The snapshot off check here only spares the lock round-trip: AppendEvent re-checks the switch
-// under the append lock, so a disable during the forge round-trip still wins. It makes no forge call, and a
-// failing append is logged, not returned — the response never changes.
-func recordApprovalMetrics(root string, st *state.State, req approveRequest, head, login string, now time.Time) {
+// approver. Attribution is bound at both ends of the approval, never off one snapshot: the checkout's branch and
+// the writer lease can move or change hands during a forge round-trip that takes up to 60 s. The approved branch
+// and one active writer must hold at request time — the live branch read straight from .git equals the approved
+// branch and the snapshot's writer lease is current — AND at completion: the live branch still equals the
+// approved branch, the freshly loaded writer lease is current, and it is the same session and agent, so a
+// writer replaced mid-approval is a different writer and earns no credit either. When either end fails —
+// unreadable state, a branch that moved on or off, an expired, incomplete or replaced lease — the event lands
+// in the sessionless unkeyed bucket with no issue, so a session on branch A is never credited for an approval
+// of branch B, and an approval is never credited to a session that did not hold it for its duration. The issue
+// is attached only while the task lease behind the request-time association still holds at completion: the
+// same lease id in the snapshot and the fresh state, unexpired at both ends. The snapshot off check here only
+// spares the lock round-trip: AppendEvent re-checks the switch under the append lock, so a disable during the
+// forge round-trip still wins. It makes no forge call, and a failing append is logged, not returned — the
+// response never changes.
+func recordApprovalMetrics(root string, st *state.State, startBranch string, req approveRequest, head, login string, now time.Time) {
 	if st.MetricsOff {
 		return
 	}
 	ev := state.MetricsEvent{Ts: now, Event: state.MetricsApproval, Branch: req.Branch, SHA: head,
 		Mode: string(st.Mode), Change: req.Change, Approver: login}
+	startWriter := st.Writer
 	liveBranch, _ := state.ReadFastGitHead(root)
-	if fresh, err := state.Load(root); err == nil && liveBranch == req.Branch && state.WriterLeaseCurrent(fresh.Writer) {
-		ev.Session, ev.Agent = fresh.Writer.SessionID, fresh.Writer.Agent
-		if fresh.TaskLease != nil && fresh.TaskLease.Issue > 0 {
-			ev.Issue = fresh.TaskLease.Issue
+	if startBranch == req.Branch && state.WriterLeaseCurrent(startWriter) {
+		fresh, err := state.Load(root)
+		if err == nil && liveBranch == req.Branch && state.WriterLeaseCurrent(fresh.Writer) &&
+			fresh.Writer.SessionID == startWriter.SessionID && fresh.Writer.Agent == startWriter.Agent {
+			ev.Session, ev.Agent = startWriter.SessionID, startWriter.Agent
+			if tl := st.TaskLease; tl != nil && tl.Issue > 0 && now.Before(tl.ExpiresAt) {
+				if fresh.TaskLease != nil && fresh.TaskLease.ID == tl.ID && now.Before(fresh.TaskLease.ExpiresAt) {
+					ev.Issue = tl.Issue
+				}
+			}
 		}
 	}
 	if err := state.AppendEvent(root, ev); err != nil {
