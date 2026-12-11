@@ -1,6 +1,32 @@
 {
   "version": 1,
   "entries": {
+    "gotchas/glob-metacharacters-checkout-paths.md": {
+      "created": "2026-12-11T17:22:15.583399389Z",
+      "tracked_since": "2026-12-11T17:22:15.583399389Z",
+      "discoveries": {
+        "count": 0
+      },
+      "retrievals": {
+        "count": 1,
+        "last": "2026-12-11T17:34:18.795391134Z",
+        "recent": [
+          {
+            "at": "2026-12-11T17:34:18.795391134Z"
+          }
+        ]
+      }
+    },
+    "gotchas/hook-path-metrics-bounded-lock.md": {
+      "created": "2026-12-11T17:22:15.575772714Z",
+      "tracked_since": "2026-12-11T17:22:15.575772714Z",
+      "discoveries": {
+        "count": 0
+      },
+      "retrievals": {
+        "count": 0
+      }
+    },
     "gotchas/revive-function-length-gate.md": {
       "created": "2026-12-10T22:49:59.455046331Z",
       "tracked_since": "2026-12-10T22:49:59.455046331Z",

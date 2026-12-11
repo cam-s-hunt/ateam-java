@@ -252,6 +252,28 @@ func TestRollupMetricsGroupsPerSession(t *testing.T) {
 }
 
 // spec: harness / Stats rollup command
+func TestRollupMetricsNewerStartSupersedesInterruptedTurn(t *testing.T) {
+	// Hooks run serially per session: a start that never sees its end is an abandoned turn a new
+	// start supersedes, so only the paired end bounds the completed turn — 3 s, not the 22 s a FIFO
+	// pairing would charge against the interrupted start.
+	base := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
+	events := []MetricsEvent{
+		{Ts: base.Add(time.Second), Event: MetricsTurnStart, Session: "s-1"}, // interrupted: hook died mid-turn
+		{Ts: base.Add(20 * time.Second), Event: MetricsTurnStart, Session: "s-1"},
+		{Ts: base.Add(23 * time.Second), Event: MetricsTurnEnd, Session: "s-1"}, // pairs with the newest start: 3 s
+		{Ts: base.Add(30 * time.Second), Event: MetricsTurnStart, Session: "s-1"},
+		{Ts: base.Add(45 * time.Second), Event: MetricsTurnEnd, Session: "s-1"}, // 15 s
+	}
+	rollup := RollupMetrics(events)
+	if s := rollup.Sessions[0]; s.Turns != 2 || s.DurationMS != 18000 {
+		t.Errorf("s-1 rollup = %+v, want 2 completed turns of 18000 ms total (3 s + 15 s); the interrupted start contributes nothing", s)
+	}
+	if tot := rollup.Totals; tot.Turns != 2 || tot.DurationMS != 18000 {
+		t.Errorf("totals = %+v, want 2 turns of 18000 ms", tot)
+	}
+}
+
+// spec: harness / Stats rollup command
 func TestRollupMetricsSessionStartAnchorsNoDuration(t *testing.T) {
 	base := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
 	rollup := RollupMetrics([]MetricsEvent{
@@ -346,6 +368,74 @@ func TestAppendEventRefusesNonRegularLogFile(t *testing.T) {
 }
 
 // spec: harness / Local engagement cost-accounting events
+func TestMetricsDirectorySymlinkedOutOfTheCheckoutIsRefused(t *testing.T) {
+	ghost := `{"ts":"2026-01-01T00:00:00Z","event":"session-start","session":"s-ghost"}` + "\n"
+	cases := []struct {
+		name string
+		// plant symlinks <root>/metrics to a metrics directory outside the checkout and returns that
+		// directory, so the test can confirm nothing on either side of the link ever reaches it.
+		plant func(t *testing.T, root string) string
+	}{
+		{
+			name: "absolute symlink",
+			plant: func(t *testing.T, root string) string {
+				out := filepath.Join(t.TempDir(), "metrics")
+				if err := os.MkdirAll(out, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(out, filepath.Join(root, "metrics")); err != nil {
+					t.Fatal(err)
+				}
+				return out
+			},
+		},
+		{
+			name: "relative symlink walking out",
+			plant: func(t *testing.T, root string) string {
+				out := filepath.Join(filepath.Dir(root), "outside-metrics")
+				if err := os.MkdirAll(out, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				rel, err := filepath.Rel(root, out)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(rel, filepath.Join(root, "metrics")); err != nil {
+					t.Fatal(err)
+				}
+				return out
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			out := tc.plant(t, root)
+			if err := os.WriteFile(filepath.Join(out, "s-ghost.jsonl"), []byte(ghost), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			// The writer refuses the link instead of writing through it into the outside directory.
+			if err := AppendEvent(root, MetricsEvent{Event: MetricsTurnEnd, Session: "s-1"}); err == nil {
+				t.Error("append succeeded through a symlinked metrics directory; want refusal")
+			}
+			if data, err := os.ReadFile(filepath.Join(out, "s-1.jsonl")); err == nil {
+				t.Errorf("the linked-outside metrics directory received a log: %s", data)
+			} else if !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+			// The reader refuses the link instead of reading the ghost log that lives outside.
+			events, err := ReadEvents(root)
+			if err == nil {
+				t.Errorf("ReadEvents followed a symlinked metrics directory and returned %+v; want refusal", events)
+			}
+			if events != nil {
+				t.Errorf("events = %+v, want none from outside the checkout", events)
+			}
+		})
+	}
+}
+
+// spec: harness / Local engagement cost-accounting events
 func TestAppendEventDelimitsTornTailSoNextEventSurvives(t *testing.T) {
 	root := t.TempDir()
 	if err := AppendEvent(root, MetricsEvent{Event: MetricsSessionStart, Session: "s-1"}); err != nil {
@@ -389,21 +479,30 @@ func TestAppendEventSkipsWhenStateLockHeldPastBudget(t *testing.T) {
 	}
 	release := make(chan struct{})
 	done := make(chan struct{})
+	// The holder releases on an independent watchdog: 300ms after the hold it unlocks even if the append
+	// never returned, so a regression back to a blocking lock fails the timing assertion below instead of
+	// hanging the test until the package timeout. The close after the append returns ends the hold
+	// promptly on the healthy path, exactly when it should.
 	go func() {
 		defer close(done)
-		<-release
+		select {
+		case <-release:
+		case <-time.After(300 * time.Millisecond):
+		}
 		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
 		_ = f.Close()
 	}()
 	start := time.Now()
 	err = appendEventBounded(root, MetricsEvent{Event: MetricsTurnEnd, Session: "s-1"}, 20*time.Millisecond)
-	if elapsed := time.Since(start); !errors.Is(err, ErrMetricsLockBusy) {
-		t.Fatalf("append while the state lock is held = %v, want ErrMetricsLockBusy", err)
-	} else if elapsed > 500*time.Millisecond {
-		t.Errorf("bounded append waited %v; want it to give up near its budget", elapsed)
-	}
+	elapsed := time.Since(start)
 	close(release)
 	<-done // the holder's unlock has landed before the retry loop starts
+	if !errors.Is(err, ErrMetricsLockBusy) {
+		t.Fatalf("append while the state lock is held = %v, want ErrMetricsLockBusy", err)
+	}
+	if elapsed > 250*time.Millisecond {
+		t.Errorf("bounded append waited %v; want it to return well before the 300ms watchdog would release the holder", elapsed)
+	}
 	var appended error
 	deadline := time.Now().Add(2 * time.Second)
 	for {

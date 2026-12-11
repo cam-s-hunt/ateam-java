@@ -88,11 +88,21 @@ func isPlainSessionName(session string) bool {
 // It is named by hostname so machines appending to the same repository never share a file; the project commits
 // the result like any other tracked file.
 func MetricsUnkeyedPath(root string) string {
-	host, err := os.Hostname()
-	if err != nil || host == "" {
-		host = "unknown"
+	return filepath.Join(MetricsDir(root), metricsLogName(""))
+}
+
+// metricsLogName is the single-component name of the log an event appends to: the session's own file, or the
+// hostname-keyed unkeyed bucket when no session keys the event. The name never carries a path separator or a
+// "..", so it stays contained under metrics/ however the session id was crafted.
+func metricsLogName(session string) string {
+	if session == "" {
+		host, err := os.Hostname()
+		if err != nil || host == "" {
+			host = "unknown"
+		}
+		return "unkeyed-" + sanitizeHostName(host) + ".jsonl"
 	}
-	return filepath.Join(MetricsDir(root), "unkeyed-"+sanitizeHostName(host)+".jsonl")
+	return metricsFileName(session)
 }
 
 // sanitizeHostName makes a hostname safe as a filename: one character per byte, filesystem-hostile characters
@@ -199,20 +209,24 @@ func appendEventUnderLock(root string, ev MetricsEvent) error {
 	if err != nil {
 		return err
 	}
-	dir := MetricsDir(root)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	// All metrics I/O goes through a checkout-rooted Root: every path component is opened with
+	// O_NOFOLLOW and links that resolve out of the checkout are refused, so a metrics/ directory — or a
+	// log leaf — replaced by a symlink cannot redirect the write elsewhere. The descriptor the regular
+	// check below validates is the descriptor written to, closing the check-then-reopen gap the old
+	// path Lstat left. The rooted open is also the only open: no separate path check runs first.
+	rootDir, err := os.OpenRoot(root)
+	if err != nil {
 		return err
 	}
-	path := MetricsSessionPath(root, ev.Session)
-	if ev.Session == "" {
-		path = MetricsUnkeyedPath(root)
+	defer rootDir.Close()
+	if err := rootDir.MkdirAll("metrics", 0o755); err != nil {
+		return err
 	}
-	// The log must be a regular file inside metrics/: refuse a planted symlink or other non-regular
-	// entry rather than following it out of the directory.
-	if li, err := os.Lstat(path); err == nil && (li.Mode()&os.ModeSymlink != 0 || !li.Mode().IsRegular()) {
-		return fmt.Errorf("metrics log %s is not a regular file", filepath.Base(path))
-	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o644)
+	// O_NONBLOCK keeps a planted FIFO from stalling the hook on open; the descriptor check then refuses
+	// it (or any other non-regular entry) instead of writing through. The name is one safe component, so
+	// the joined path cannot leave metrics/.
+	name := metricsLogName(ev.Session)
+	f, err := rootDir.OpenFile(filepath.Join("metrics", name), os.O_CREATE|os.O_RDWR|syscall.O_NONBLOCK, 0o644)
 	if err != nil {
 		return err
 	}
@@ -220,7 +234,7 @@ func appendEventUnderLock(root string, ev MetricsEvent) error {
 	if info, err := f.Stat(); err != nil {
 		return err
 	} else if !info.Mode().IsRegular() {
-		return fmt.Errorf("metrics log %s is not a regular file", filepath.Base(path))
+		return fmt.Errorf("metrics log %s is not a regular file", name)
 	}
 	if _, err := f.Seek(0, io.SeekEnd); err != nil {
 		return err
@@ -240,18 +254,39 @@ func appendEventUnderLock(root string, ev MetricsEvent) error {
 }
 
 // ReadEvents reads every metrics/*.jsonl file and returns its events merge-sorted by timestamp, so the rollup
-// sees one coherent history across sessions and machines. A missing directory is empty, not an error. Lines
-// that are not valid JSON or carry no event name are skipped rather than failing the read, so one torn line
-// cannot hide the rest of the history. The directory is enumerated literally, not globbed: a checkout path
-// can carry glob metacharacters (client[west] and the like) that Glob would misread as a pattern and match
-// nothing. Only regular entries directly in metrics/ are logs — never directories, symlinks or other files.
+// sees one coherent history across sessions and machines. A missing directory (or checkout) is empty, not an
+// error. Lines that are not valid JSON or carry no event name are skipped rather than failing the read, so one
+// torn line cannot hide the rest of the history. The directory is enumerated through a checkout-rooted Root and
+// listed literally, not globbed: a checkout path can carry glob metacharacters (client[west] and the like)
+// that Glob would misread as a pattern and match nothing, while the rooted open refuses a metrics/ directory
+// swapped for a symlink out of the checkout instead of reading the target. Only regular entries directly in
+// metrics/ are logs — never directories, symlinks or other files — and each log's opened descriptor is
+// validated after a nonblocking open, so a planted FIFO cannot stall the read and a path swapped in after
+// enumeration is judged as opened, not as listed.
 func ReadEvents(root string) ([]MetricsEvent, error) {
-	dir := MetricsDir(root)
-	entries, err := os.ReadDir(dir)
+	rootDir, err := os.OpenRoot(root)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, nil
 		}
+		return nil, err
+	}
+	defer rootDir.Close()
+	metrics, err := rootDir.Open("metrics")
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	defer metrics.Close()
+	if info, err := metrics.Stat(); err != nil {
+		return nil, err
+	} else if !info.IsDir() {
+		return nil, fmt.Errorf("metrics is not a directory")
+	}
+	entries, err := metrics.ReadDir(-1)
+	if err != nil {
 		return nil, err
 	}
 	var events []MetricsEvent
@@ -259,7 +294,22 @@ func ReadEvents(root string) ([]MetricsEvent, error) {
 		if !entry.Type().IsRegular() || !strings.HasSuffix(entry.Name(), ".jsonl") {
 			continue
 		}
-		fileEvents, err := readEventFile(filepath.Join(dir, entry.Name()))
+		f, err := rootDir.OpenFile(filepath.Join("metrics", entry.Name()), os.O_RDONLY|syscall.O_NONBLOCK, 0)
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue // removed between enumeration and open
+			}
+			return nil, err
+		}
+		if info, err := f.Stat(); err != nil {
+			_ = f.Close()
+			return nil, err
+		} else if !info.Mode().IsRegular() {
+			_ = f.Close()
+			continue // replaced with a non-regular entry after enumeration
+		}
+		fileEvents, err := readEventFile(f)
+		_ = f.Close()
 		if err != nil {
 			return nil, err
 		}
@@ -269,12 +319,9 @@ func ReadEvents(root string) ([]MetricsEvent, error) {
 	return events, nil
 }
 
-func readEventFile(path string) ([]MetricsEvent, error) {
-	data, err := os.ReadFile(path)
+func readEventFile(f *os.File) ([]MetricsEvent, error) {
+	data, err := io.ReadAll(f)
 	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil
-		}
 		return nil, err
 	}
 	var events []MetricsEvent
@@ -327,11 +374,15 @@ func RollupMetrics(events []MetricsEvent) StatsRollup {
 	rollup := StatsRollup{Sessions: []SessionRollup{}, Totals: Totals{}}
 	bySession := map[string]*SessionRollup{}
 	var order []string
-	// Pending turn-starts, paired FIFO with each session's turn-ends: a turn's duration is prompt boundary
-	// to boundary, so the idle gap before the first prompt and between turns belongs to no turn. A turn
-	// whose start was interrupted (no turn-end) counts as no duration and no turn; a turn-end without a
-	// pending start still counts the turn. Session-start events identify the session but anchor no duration.
-	starts := map[string][]time.Time{}
+	// Pending turn-starts, paired with each session's turn-ends: a turn's duration is prompt boundary
+	// to boundary, so the idle gap before the first prompt and between turns belongs to no turn. Hook
+	// events for one session are serial, so a second turn-start arriving before any turn-end means the
+	// earlier turn was interrupted — a crashed host or a killed session, with its turn-end never written:
+	// the newest start supersedes the abandoned one, and the interrupted turn contributes no duration
+	// rather than lending its age to the next end. A turn-end consumes the pending start; a turn-end
+	// without a pending start still counts the turn. Session-start events identify the session but anchor
+	// no duration.
+	pending := map[string]time.Time{}
 	for _, ev := range events {
 		sess := ev.Session
 		sr := bySession[sess]
@@ -353,19 +404,19 @@ func RollupMetrics(events []MetricsEvent) StatsRollup {
 		}
 		switch ev.Event {
 		case MetricsTurnStart:
-			starts[sess] = append(starts[sess], ev.Ts)
+			pending[sess] = ev.Ts
 		case MetricsTurnEnd:
 			rollup.Totals.Turns++
 			if sr != nil {
 				sr.Turns++
 			}
-			if q := starts[sess]; len(q) > 0 {
-				d := ev.Ts.Sub(q[0]).Milliseconds()
+			if t, ok := pending[sess]; ok {
+				delete(pending, sess)
+				d := ev.Ts.Sub(t).Milliseconds()
 				rollup.Totals.DurationMS += d
 				if sr != nil {
 					sr.DurationMS += d
 				}
-				starts[sess] = q[1:]
 			}
 		case MetricsApproval:
 			rollup.Totals.Approvals++
