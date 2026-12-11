@@ -55,6 +55,41 @@ func TestClassifyWriterLease(t *testing.T) {
 	}
 }
 
+// spec: openspec/specs/harness/spec.md#Requirement: Local engagement cost-accounting events
+func TestWriterLeaseCurrentIsStrictForAttribution(t *testing.T) {
+	// Attribution is stricter than the displayed state: an incomplete or past-TTL lease never credits a
+	// session, however its PID would display (a live PID past the TTL may only be a long turn). Unknown
+	// but within the TTL still counts as occupied (#284).
+	host, ns := processPlace()
+	if host == "" {
+		t.Skip("no hostname on this machine")
+	}
+	now := time.Now()
+	old := now.Add(-writerLeaseTTL - time.Minute)
+	alive := os.Getpid()
+	dead := 999999
+	for _, tc := range []struct {
+		name  string
+		lease *WriterLease
+		want  bool
+	}{
+		{"nil lease", nil, false},
+		{"no session named", &WriterLease{Agent: "claude", Host: host, PIDNamespace: ns, PID: alive, LastSeen: now}, false},
+		{"no last_seen", &WriterLease{Agent: "claude", SessionID: "s-1", Host: host, PIDNamespace: ns, PID: alive}, false},
+		{"fresh local lease", &WriterLease{Agent: "claude", SessionID: "s-1", Host: host, PIDNamespace: ns, PID: alive, LastSeen: now}, true},
+		{"local lease past ttl, pid alive", &WriterLease{Agent: "claude", SessionID: "s-1", Host: host, PIDNamespace: ns, PID: alive, LastSeen: old}, false},
+		{"local lease past ttl, pid dead", &WriterLease{Agent: "claude", SessionID: "s-1", Host: host, PIDNamespace: ns, PID: dead, LastSeen: old}, false},
+		{"elsewhere within ttl, dead here", &WriterLease{Agent: "claude", SessionID: "s-1", Host: host + "x", PIDNamespace: ns, PID: dead, LastSeen: now}, true},
+		{"elsewhere past ttl", &WriterLease{Agent: "claude", SessionID: "s-1", Host: host + "x", PIDNamespace: ns, PID: dead, LastSeen: old}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := WriterLeaseCurrent(tc.lease); got != tc.want {
+				t.Errorf("WriterLeaseCurrent = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 // spec: openspec/specs/harness/spec.md#Requirement: Machine-readable writer state
 func TestWriteWriterLeaseRecordsPlaceAndReadsLive(t *testing.T) {
 	// A lease this binary writes must classify as live from the same place, or the daemon never sees live.

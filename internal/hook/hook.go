@@ -107,14 +107,57 @@ func Handle(root, flagEvent string, stdin io.Reader) (Output, error) {
 func HandleWithAgent(root, flagEvent, flagAgent string, stdin io.Reader) (Output, error) {
 	// A review launch sets ATEAM_ROLE=review so a read-only reviewer never takes the lease of the checkout it
 	// starts in (#315); any other value is a writer.
-	return handle(root, flagEvent, flagAgent, stdin, state.ResolveEnvSessionID(), os.Getenv("ATEAM_ROLE") == "review")
+	return handle(root, flagEvent, flagAgent, stdin, state.ResolveEnvSessionID(), os.Getenv("ATEAM_ROLE") == "review", false)
 }
 
 // Probe runs a hook event as no session. For session-start that means it writes neither the writer lease nor
 // the MCP-checked marker, so ateam doctor times it without stealing a live session's lease (#204); other events
-// carry no such guarantee.
+// carry no such guarantee. A probe records no cost-accounting event, never.
 func Probe(root, flagEvent string) (Output, error) {
-	return handle(root, flagEvent, "", strings.NewReader(`{}`), "", false)
+	return handle(root, flagEvent, "", strings.NewReader(`{}`), "", false, true)
+}
+
+// recordMetricsEvent best-effort appends one engagement cost-accounting event: a failing or slow append never
+// changes the hook's output or exit status, so the error is dropped by design. A doctor Probe records nothing
+// (probe), and nothing records while the documented off switch stands ("metrics_off": true in .ateam/state.json;
+// AppendEvent re-checks the switch authoritatively under the append lock). An event without a session id records
+// only a handoff — the pre-compact checkpoint a sessionless run saves goes to the sessionless unkeyed bucket, as
+// the CLI and board handoffs do — every other event needs a session id. The event carries only what the hook
+// already resolved: session, agent, mode, branch and head, plus the task lease's issue when one exists.
+func recordMetricsEvent(root string, st *state.State, sessionID, br, sha, event string, probe bool) {
+	if probe || st == nil || st.MetricsOff {
+		return
+	}
+	if sessionID == "" && event != state.MetricsHandoff {
+		return
+	}
+	ev := state.MetricsEvent{Event: event, Session: sessionID, Agent: st.CurrentAgent, Mode: string(st.Mode),
+		Branch: br, SHA: sha}
+	if st.TaskLease != nil && st.TaskLease.Issue > 0 {
+		ev.Issue = st.TaskLease.Issue
+	}
+	_ = state.AppendEvent(root, ev)
+}
+
+// scanSessionStart refreshes the cached scans the session-start context is built from and returns the joined
+// scan errors for HoldScanError: a failed hold or queue scan is named, a failed shortcut scan is ignored, as
+// before the extraction.
+func scanSessionStart(root string, st *state.State) string {
+	var scanErrs []string
+	if shortcuts, err := state.ScanShortcuts(root); err == nil {
+		st.Shortcuts = shortcuts
+	}
+	if holds, err := state.ScanHolds(root); err == nil {
+		st.Holds = holds
+	} else {
+		scanErrs = append(scanErrs, err.Error())
+	}
+	if queue, err := state.ScanOpenSpecQueue(root); err == nil {
+		st.OpenSpecQueue = queue
+	} else {
+		scanErrs = append(scanErrs, err.Error())
+	}
+	return strings.Join(scanErrs, "; ")
 }
 
 // refreshWriterLease is best-effort: a lease write never fails a hook. A read-only session (#315) or one on the
@@ -128,7 +171,7 @@ func refreshWriterLease(root, agent, sessionID string, readOnly bool, st *state.
 	}
 }
 
-func handle(root, flagEvent, flagAgent string, stdin io.Reader, envSessionID string, readOnly bool) (Output, error) {
+func handle(root, flagEvent, flagAgent string, stdin io.Reader, envSessionID string, readOnly, probe bool) (Output, error) {
 	var in Input
 	if stdin != nil {
 		if data, err := io.ReadAll(io.LimitReader(stdin, 1<<20)); err == nil && len(strings.TrimSpace(string(data))) > 0 {
@@ -158,21 +201,7 @@ func handle(root, flagEvent, flagAgent string, stdin io.Reader, envSessionID str
 
 	switch ev {
 	case "session-start":
-		if shortcuts, err := state.ScanShortcuts(root); err == nil {
-			st.Shortcuts = shortcuts
-		}
-		var scanErrs []string
-		if holds, err := state.ScanHolds(root); err == nil {
-			st.Holds = holds
-		} else {
-			scanErrs = append(scanErrs, err.Error())
-		}
-		if queue, err := state.ScanOpenSpecQueue(root); err == nil {
-			st.OpenSpecQueue = queue
-		} else {
-			scanErrs = append(scanErrs, err.Error())
-		}
-		st.HoldScanError = strings.Join(scanErrs, "; ")
+		st.HoldScanError = scanSessionStart(root, st)
 		reconcileSessionStartHandoffs(root, flagAgent, br, sha, wtHeadChanged, st)
 		ctxText := state.BuildPickupSummary(st)
 		if cwd, err := os.Getwd(); err == nil {
@@ -192,9 +221,14 @@ func handle(root, flagEvent, flagAgent string, stdin io.Reader, envSessionID str
 		if st.Mode != state.ModeOff {
 			ctxText += "\n\n" + LadderPrompt(st.Mode)
 		}
+		recordMetricsEvent(root, st, sessionID, br, sha, state.MetricsSessionStart, probe)
 		return buildOutputForAgent(flagAgent, "SessionStart", ctxText), nil
 
 	case "before-prompt":
+		// Every prompt is a turn boundary: the turn-start timestamp here plus its turn-end pair each
+		// turn's duration in the rollup, so the idle gap before the first prompt and between turns
+		// belongs to no turn.
+		recordMetricsEvent(root, st, sessionID, br, sha, state.MetricsTurnStart, probe)
 		refreshWriterLease(root, flagAgent, sessionID, readOnly, st)
 		mcpWarnings := checkSessionStaleMCPOnce(root, sessionID, sha)
 		// shortcut: Antigravity PreInvocation stdin omits prompt text (switch Ponytail mode in agy via ateam state mode or the /ponytail skill), read the prompt here once Antigravity's PreInvocation stdin carries it
@@ -315,6 +349,7 @@ func handle(root, flagEvent, flagAgent string, stdin io.Reader, envSessionID str
 		if heldBy != "" {
 			return buildOutputForAgent(flagAgent, "PreCompact", fmt.Sprintf("No auto-handoff saved before compaction: handoff slot %s is held by %s and was not overwritten. Reconcile via /pickup.", updated.CurrentHandoffKey(), heldBy)), nil
 		}
+		recordMetricsEvent(root, st, sessionID, br, sha, state.MetricsHandoff, probe)
 		return buildOutputForAgent(flagAgent, "PreCompact", "Auto-handoff checkpoint saved before compaction:\n"+state.FormatFiveFieldPrompt(*updated.LastHandoff)), nil
 
 	case "turn-end":
@@ -331,6 +366,7 @@ func handle(root, flagEvent, flagAgent string, stdin io.Reader, envSessionID str
 		}); err != nil {
 			return Output{}, err
 		}
+		recordMetricsEvent(root, st, sessionID, br, sha, state.MetricsTurnEnd, probe)
 		if isAntigravityAgent(flagAgent) {
 			return Output{Decision: "allow"}, nil
 		}

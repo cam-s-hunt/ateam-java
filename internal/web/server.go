@@ -691,6 +691,15 @@ func (s *Server) handleHandoff(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if sessionID == "" && !st.MetricsOff {
+		// The no-session write above saves through SetHandoffGuarded directly instead of
+		// SaveHandoffReleasingLease, so the cost-accounting event that save gets from there is appended here
+		// instead; a failing append never changes the response.
+		if err := state.AppendEvent(root, state.MetricsEvent{Event: state.MetricsHandoff, Agent: agent,
+			Branch: ho.Branch, SHA: ho.CheckpointSHA, Mode: string(st.Mode)}); err != nil {
+			log.Printf("metrics append: %v", err)
+		}
+	}
 
 	resp := handoffResponse{Handoff: ho, PRComment: "skipped (post=false)", WriterLeaseKept: kept}
 	switch {
@@ -896,6 +905,7 @@ func (s *Server) handleOpenSpecApprove(w http.ResponseWriter, r *http.Request) {
 	}
 	root := s.currentRepo()
 	st, err := state.Load(root)
+	startBranch, _ := state.ReadFastGitHead(root)
 	s.mu.Unlock()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -905,6 +915,10 @@ func (s *Server) handleOpenSpecApprove(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "approve writes to a change's branch, never the default branch")
 		return
 	}
+	// The request-time half of the attribution binding, judged before the forge calls start: a lease
+	// renewed mid-approval must be judged by its own current record at completion, not by this snapshot's
+	// soon-obsolete expiry.
+	binding := captureApprovalBinding(st, startBranch, req.Branch, s.now())
 	cfg := st.ResolveForge("")
 	files, err := s.forgeFiles(root, cfg)
 	if err != nil {
@@ -929,14 +943,10 @@ func (s *Server) handleOpenSpecApprove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dir := "openspec/changes/" + req.Change + "/"
-	read := map[string]state.ForgeFile{}
-	for _, name := range []string{"proposal.md", "design.md", "tasks.md"} {
-		f, err := files.Read(ctx, head, dir+name)
-		if err != nil {
-			writeError(w, http.StatusBadGateway, err.Error())
-			return
-		}
-		read[name] = f
+	read, err := readChangeFiles(ctx, files, head, dir)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
 	}
 	if read["proposal.md"].Missing || read["tasks.md"].Missing {
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("%s has no proposal.md or tasks.md at %s", req.Change, head))
@@ -984,7 +994,91 @@ func (s *Server) handleOpenSpecApprove(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
 	}
+	recordApprovalMetrics(root, st, binding, req, head, login, s.now())
 	writeJSON(w, http.StatusOK, map[string]string{"change": req.Change, "branch": req.Branch, "approved_by": login, "head": head})
+}
+
+// approvalBinding is the request-time half of an approval's attribution: judged from the state snapshot
+// before the forge calls begin, and re-verified against current records at completion. keying is set only
+// when the live branch read straight from .git equals the approved branch and the snapshot's writer lease
+// is current at request time; session and agent carry that lease's identity, and taskID the issue's lease
+// while the task lease is held (with an issue number) and unexpired at request time.
+type approvalBinding struct {
+	keyed   bool
+	session string
+	agent   string
+	taskID  string
+}
+
+// captureApprovalBinding evaluates the attribution's request-time conditions on the state snapshot: the
+// approved branch must still be the checked-out branch, the snapshot's writer lease current (its own
+// LastSeen judged against the TTL right here, not later against a stale copy), and the task lease held
+// with an issue at this moment. It makes no I/O beyond what the caller already holds.
+func captureApprovalBinding(st *state.State, startBranch, approvedBranch string, now time.Time) approvalBinding {
+	if startBranch != approvedBranch {
+		return approvalBinding{}
+	}
+	if !state.WriterLeaseCurrent(st.Writer) {
+		return approvalBinding{}
+	}
+	b := approvalBinding{keyed: true}
+	b.session, b.agent = st.Writer.SessionID, st.Writer.Agent
+	if tl := st.TaskLease; tl != nil && tl.Issue > 0 && now.Before(tl.ExpiresAt) {
+		b.taskID = tl.ID
+	}
+	return b
+}
+
+// recordApprovalMetrics appends one cost-accounting event for a successful board approval, naming the change and
+// approver. Attribution is bound at both ends of the approval, never off one snapshot: the checkout's branch and
+// the writer lease can move or change hands — or be renewed — during a forge round-trip that takes up to 60 s.
+// The binding captureApprovalBinding judged at request time (approved branch checked out, writer lease current,
+// task lease held) must still hold against current records at completion: the live branch equals the approved
+// branch, and a freshly loaded writer lease — current by its own LastSeen, however near the snapshot's expiry
+// it looked — carries the same session and agent, so a writer renewed mid-approval keeps its credit while a
+// replaced, expired or released one earns none. The issue rides on the task lease's identity, not its snapshot
+// expiry: it is attached only while the bound lease id still holds the task at completion, unexpired by the
+// lease's own current expiry — a renewal before expiry therefore keeps the issue. When either end fails —
+// unreadable state, a branch that moved on or off, an expired, incomplete or replaced lease — the event lands
+// in the sessionless unkeyed bucket with no issue, so a session on branch A is never credited for an approval
+// of branch B, and an approval is never credited to a session that did not hold it for its duration. The
+// snapshot off check here only spares the lock round-trip: AppendEvent re-checks the switch under the append
+// lock, so a disable during the forge round-trip still wins. It makes no forge call, and a failing append is
+// logged, not returned — the response never changes.
+func recordApprovalMetrics(root string, st *state.State, binding approvalBinding, req approveRequest, head, login string, now time.Time) {
+	if st.MetricsOff {
+		return
+	}
+	ev := state.MetricsEvent{Ts: now, Event: state.MetricsApproval, Branch: req.Branch, SHA: head,
+		Mode: string(st.Mode), Change: req.Change, Approver: login}
+	liveBranch, _ := state.ReadFastGitHead(root)
+	if binding.keyed {
+		fresh, err := state.Load(root)
+		if err == nil && liveBranch == req.Branch && state.WriterLeaseCurrent(fresh.Writer) &&
+			fresh.Writer.SessionID == binding.session && fresh.Writer.Agent == binding.agent {
+			ev.Session, ev.Agent = binding.session, binding.agent
+			if binding.taskID != "" && fresh.TaskLease != nil && fresh.TaskLease.ID == binding.taskID &&
+				now.Before(fresh.TaskLease.ExpiresAt) {
+				ev.Issue = fresh.TaskLease.Issue
+			}
+		}
+	}
+	if err := state.AppendEvent(root, ev); err != nil {
+		log.Printf("metrics append: %v", err)
+	}
+}
+
+// readChangeFiles reads the three change documents at head; a read failure is the caller's to report.
+func readChangeFiles(ctx context.Context, files state.ForgeFiles, head, dir string) (map[string]state.ForgeFile, error) {
+	read := map[string]state.ForgeFile{}
+	for _, name := range []string{"proposal.md", "design.md", "tasks.md"} {
+		f, err := files.Read(ctx, head, dir+name)
+		if err != nil {
+			return nil, err
+		}
+		read[name] = f
+	}
+	return read, nil
 }
 
 type syncRequest struct {

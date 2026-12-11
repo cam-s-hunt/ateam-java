@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -28,6 +29,9 @@ type fakeFiles struct {
 	unchanged []state.ForgeFile
 	branch    string
 	base      string
+	// onLogin runs inside Login, midway through an approval: the moment a slow forge gives a test to flip
+	// local state the handler already read.
+	onLogin func()
 }
 
 func (f *fakeFiles) Head(_ context.Context, branch string) (string, error) {
@@ -78,6 +82,9 @@ func (f *fakeFiles) Write(_ context.Context, branch, base, _ string, files, unch
 
 func (f *fakeFiles) Login(context.Context) (string, error) {
 	f.calls++
+	if f.onLogin != nil {
+		f.onLogin()
+	}
 	return "Ann Owner", nil
 }
 
@@ -373,5 +380,350 @@ func TestApproveLogsWhetherTheCallerLookedLikeABrowser(t *testing.T) {
 				t.Fatalf("log = %q, want a line containing %q", logged.String(), want)
 			}
 		})
+	}
+}
+
+// spec: harness / Local engagement cost-accounting events
+func TestApproveAppendsMetricsEvent(t *testing.T) {
+	files := &fakeFiles{tree: approveTree(approveTasks)}
+	srv, h := approveServer(t, files)
+	rec := postApprove(srv, h, approveBody, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("approve = %d: %s", rec.Code, rec.Body.String())
+	}
+	events, err := state.ReadEvents(srv.currentRepo())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var approval *state.MetricsEvent
+	for i := range events {
+		if events[i].Event == state.MetricsApproval {
+			approval = &events[i]
+		}
+	}
+	if approval == nil {
+		t.Fatalf("no approval event appended: %+v", events)
+	}
+	if approval.Change != "alpha" || approval.Approver != "Ann Owner" || approval.Branch != "claude/alpha" || approval.SHA != "headsha" {
+		t.Errorf("approval event = %+v, want change alpha, approver Ann Owner, branch claude/alpha at head headsha", *approval)
+	}
+}
+
+// seedApproveState writes the cached state and writer lease an approval's attribution reads, with the git branch
+// and lease LastSeen the caller names. A zero lastSeen at leaseAge zero means "as of now", inside the TTL. It
+// also plants the minimal .git layout the completion-time branch revalidation reads: HEAD pointing at the
+// named branch, plus the loose ref file carrying its SHA. ReadFastGitHead needs no git subprocess and no
+// forge — just these files.
+func seedApproveState(t *testing.T, root, branch string, lease *state.WriterLease) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(root, ".ateam"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(state.State{Git: state.GitStatus{Branch: branch}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".ateam", "state.json"), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dotGit := filepath.Join(root, ".git")
+	refDir := filepath.Join(dotGit, "refs", "heads", filepath.Dir(branch))
+	if err := os.MkdirAll(refDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dotGit, "HEAD"), []byte("ref: refs/heads/"+branch+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(refDir, filepath.Base(branch)), []byte("0123456789abcdef0123456789abcdef01234567"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if lease != nil {
+		data, err := json.Marshal(*lease)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(state.WriterLeasePath(root), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// spec: harness / Local engagement cost-accounting events
+func TestApproveCreditsOnlyTheMatchingCurrentLease(t *testing.T) {
+	cases := []struct {
+		name      string
+		stateBr   string
+		lease     *state.WriterLease
+		wantSess  string
+		wantAgent string
+		wantIssue int
+	}{
+		{
+			name: "matching branch and live lease", stateBr: "claude/alpha",
+			lease:    &state.WriterLease{Agent: "claude", SessionID: "s-1", LastSeen: time.Now().UTC()},
+			wantSess: "s-1", wantAgent: "claude", wantIssue: 42,
+		},
+		{
+			name: "unrelated branch", stateBr: "claude/other",
+			lease:    &state.WriterLease{Agent: "claude", SessionID: "s-1", LastSeen: time.Now().UTC()},
+			wantSess: "", wantAgent: "",
+		},
+		{
+			name: "stale writer", stateBr: "claude/alpha",
+			lease:    &state.WriterLease{Agent: "claude", SessionID: "s-1", LastSeen: time.Now().Add(-11 * time.Minute).UTC()},
+			wantSess: "", wantAgent: "",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			files := &fakeFiles{tree: approveTree(approveTasks)}
+			srv, h := approveServer(t, files)
+			seedApproveState(t, srv.currentRepo(), tc.stateBr, tc.lease)
+			// The task lease rides along in every case: with no matching branch and lease, the approval
+			// lands unkeyed and unnamed — issue and all.
+			lease := `{"id":"lease-1","issue":42,"holder":"claude","expires_at":"2999-01-01T00:00:00Z","source":"test"}`
+			if err := os.WriteFile(filepath.Join(srv.currentRepo(), ".ateam", "task-lease.json"), []byte(lease), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if rec := postApprove(srv, h, approveBody, nil); rec.Code != http.StatusOK {
+				t.Fatalf("approve = %d: %s", rec.Code, rec.Body.String())
+			}
+			events, err := state.ReadEvents(srv.currentRepo())
+			if err != nil {
+				t.Fatal(err)
+			}
+			var approval *state.MetricsEvent
+			for i := range events {
+				if events[i].Event == state.MetricsApproval {
+					approval = &events[i]
+				}
+			}
+			if approval == nil {
+				t.Fatalf("no approval event appended: %+v", events)
+			}
+			if approval.Session != tc.wantSess || approval.Agent != tc.wantAgent || approval.Issue != tc.wantIssue {
+				t.Errorf("approval event = %+v, want session %q agent %q issue %d", *approval, tc.wantSess, tc.wantAgent, tc.wantIssue)
+			}
+			if approval.Change != "alpha" || approval.Approver != "Ann Owner" {
+				t.Errorf("approval event = %+v, want change alpha by Ann Owner regardless of attribution", *approval)
+			}
+		})
+	}
+}
+
+// spec: harness / Local engagement cost-accounting events
+func TestApproveRevalidatesBranchAndLeaseAtCompletion(t *testing.T) {
+	// The forge round-trip can take a minute: the branch or writer lease that the request-time snapshot
+	// saw may have changed — or been renewed — while the forge answered. Attribution is bound at both
+	// ends: eligibility is captured at request time, then the current records are re-checked at
+	// completion, so a lease renewed under the same identity before its expiry keeps its credit while a
+	// branch that moved on or off, or a lease gone stale, replaced or released mid-approval, lands the
+	// event unkeyed and unnamed — however it would have been credited at either single end alone.
+	base := time.Date(2026, 11, 10, 9, 0, 0, 0, time.UTC)
+	cases := []struct {
+		name      string
+		startBr   string
+		seedLease *state.WriterLease
+		taskLease string
+		nowSeq    []time.Time
+		flip      func(t *testing.T, root string)
+		wantSess  string
+		wantAgent string
+		wantIssue int
+	}{
+		{
+			name: "branch switched mid-approval",
+			flip: func(t *testing.T, root string) {
+				seedApproveState(t, root, "claude/other", &state.WriterLease{Agent: "claude", SessionID: "s-2", LastSeen: time.Now().UTC()})
+			},
+			wantSess: "", wantAgent: "", wantIssue: 0,
+		},
+		{
+			name:    "branch moves onto the approved branch mid-approval",
+			startBr: "claude/other",
+			flip: func(t *testing.T, root string) {
+				seedApproveState(t, root, "claude/alpha", &state.WriterLease{Agent: "claude", SessionID: "s-1", LastSeen: time.Now().UTC()})
+			},
+			wantSess: "", wantAgent: "", wantIssue: 0,
+		},
+		{
+			name: "writer replaced mid-approval",
+			flip: func(t *testing.T, root string) {
+				lease := state.WriterLease{Agent: "codex", SessionID: "s-2", LastSeen: time.Now().UTC()}
+				data, err := json.Marshal(lease)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(state.WriterLeasePath(root), data, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			},
+			wantSess: "", wantAgent: "", wantIssue: 0,
+		},
+		{
+			name: "writer lease expired mid-approval",
+			flip: func(t *testing.T, root string) {
+				lease := state.WriterLease{Agent: "claude", SessionID: "s-1", LastSeen: time.Now().Add(-11 * time.Minute).UTC()}
+				data, err := json.Marshal(lease)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(state.WriterLeasePath(root), data, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			},
+			wantSess: "", wantAgent: "", wantIssue: 0,
+		},
+		{
+			name: "task lease released mid-approval",
+			flip: func(t *testing.T, root string) {
+				if err := os.Remove(filepath.Join(root, ".ateam", "task-lease.json")); err != nil {
+					t.Fatal(err)
+				}
+			},
+			wantSess: "s-1", wantAgent: "claude", wantIssue: 0,
+		},
+		{
+			// The snapshot's own expiry passes while the forge answers, and the same writer renews under
+			// the same identity. Eligibility is captured at request time and checked against the renewal's
+			// current record at completion, so the credit survives: the snapshot's stale copy decides
+			// nothing.
+			name: "writer lease renewed by the same writer before expiry stays credited",
+			seedLease: &state.WriterLease{Agent: "claude", SessionID: "s-1",
+				LastSeen: time.Now().Add(-10*time.Minute + time.Second).UTC()},
+			flip: func(t *testing.T, root string) {
+				lease := state.WriterLease{Agent: "claude", SessionID: "s-1", LastSeen: time.Now().UTC()}
+				data, err := json.Marshal(lease)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(state.WriterLeasePath(root), data, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				// Outlast the snapshot's original expiry before completion: with the old completion-time
+				// judgment on the snapshot this would have been judged expired and the event unkeyed.
+				time.Sleep(2500 * time.Millisecond)
+			},
+			wantSess: "s-1", wantAgent: "claude", wantIssue: 42,
+		},
+		{
+			// The request-time capture reads the task lease just before its expiry; the same lease id is
+			// renewed during the forge round-trip. The issue rides the lease's identity and its current
+			// expiry at completion, not the snapshot's: the renewal before expiry keeps the issue.
+			name:      "task lease renewed under the same id before expiry keeps the issue",
+			taskLease: `{"id":"lease-1","issue":42,"holder":"claude","expires_at":"` + base.Add(30*time.Second).Format(time.RFC3339) + `","source":"test"}`,
+			nowSeq:    []time.Time{base, base.Add(time.Minute)},
+			flip: func(t *testing.T, root string) {
+				renewed := `{"id":"lease-1","issue":42,"holder":"claude","expires_at":"2999-01-01T00:00:00Z","source":"test"}`
+				if err := os.WriteFile(filepath.Join(root, ".ateam", "task-lease.json"), []byte(renewed), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			},
+			wantSess: "s-1", wantAgent: "claude", wantIssue: 42,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			files := &fakeFiles{tree: approveTree(approveTasks)}
+			srv, h := approveServer(t, files)
+			root := srv.currentRepo()
+			startBr := tc.startBr
+			if startBr == "" {
+				startBr = "claude/alpha"
+			}
+			seedLease := tc.seedLease
+			if seedLease == nil {
+				seedLease = &state.WriterLease{Agent: "claude", SessionID: "s-1", LastSeen: time.Now().UTC()}
+			}
+			seedApproveState(t, root, startBr, seedLease)
+			lease := tc.taskLease
+			if lease == "" {
+				lease = `{"id":"lease-1","issue":42,"holder":"claude","expires_at":"2999-01-01T00:00:00Z","source":"test"}`
+			}
+			if err := os.WriteFile(filepath.Join(root, ".ateam", "task-lease.json"), []byte(lease), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if len(tc.nowSeq) > 0 {
+				// An advancing clock: the request-time capture reads the first value, later reads the
+				// last, clamped to it — the forge round-trip's other s.now calls must not step past.
+				seq := tc.nowSeq
+				i := 0
+				srv.now = func() time.Time {
+					v := seq[i]
+					if i < len(seq)-1 {
+						i++
+					}
+					return v
+				}
+			}
+			files.onLogin = func() { tc.flip(t, root) }
+			if rec := postApprove(srv, h, approveBody, nil); rec.Code != http.StatusOK {
+				t.Fatalf("approve = %d: %s", rec.Code, rec.Body.String())
+			}
+			events, err := state.ReadEvents(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var approval *state.MetricsEvent
+			for i := range events {
+				if events[i].Event == state.MetricsApproval {
+					approval = &events[i]
+				}
+			}
+			if approval == nil {
+				t.Fatalf("no approval event appended: %+v", events)
+			}
+			if approval.Session != tc.wantSess || approval.Agent != tc.wantAgent || approval.Issue != tc.wantIssue {
+				t.Errorf("approval event = %+v, want session %q agent %q issue %d", *approval, tc.wantSess, tc.wantAgent, tc.wantIssue)
+			}
+			if approval.Change != "alpha" || approval.Approver != "Ann Owner" || approval.Branch != "claude/alpha" {
+				t.Errorf("approval event = %+v, want the approved change by Ann Owner on claude/alpha regardless of attribution", *approval)
+			}
+		})
+	}
+}
+
+// spec: harness / Local engagement cost-accounting events
+func TestApproveMetricsOffSwitchFlipDuringApprovalWins(t *testing.T) {
+	files := &fakeFiles{tree: approveTree(approveTasks)}
+	srv, h := approveServer(t, files)
+	if err := os.MkdirAll(filepath.Join(srv.currentRepo(), ".ateam"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// The off switch flips while the forge answers Login, after the handler read its state snapshot. The
+	// append's own under-lock re-check, not the snapshot, decides: no event lands even though the approval
+	// itself succeeded.
+	files.onLogin = func() {
+		data := `{"metrics_off":true}`
+		if err := os.WriteFile(filepath.Join(srv.currentRepo(), ".ateam", "state.json"), []byte(data), 0o644); err != nil {
+			t.Error(err)
+		}
+	}
+	if rec := postApprove(srv, h, approveBody, nil); rec.Code != http.StatusOK {
+		t.Fatalf("approve = %d: %s", rec.Code, rec.Body.String())
+	}
+	events, err := state.ReadEvents(srv.currentRepo())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 0 {
+		t.Errorf("events = %+v, want none: the flip to off during the approval wins", events)
+	}
+}
+
+// spec: harness / Local engagement cost-accounting events
+func TestApprovalRefusalsAppendNoEvent(t *testing.T) {
+	files := &fakeFiles{tree: approveTree(approveTasks), writeErr: fmt.Errorf("tasks.md: %w", state.ErrForgeConflict)}
+	srv, h := approveServer(t, files)
+	rec := postApprove(srv, h, approveBody, nil)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("approve = %d: %s", rec.Code, rec.Body.String())
+	}
+	events, err := state.ReadEvents(srv.currentRepo())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 0 {
+		t.Errorf("refused approval appended %d events: %+v", len(events), events)
 	}
 }

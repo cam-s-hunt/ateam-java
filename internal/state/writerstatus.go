@@ -67,6 +67,24 @@ func classifyWriterLease(lease *WriterLease) (state, reason string) {
 	return WriterStateLive, ""
 }
 
+// WriterLeaseCurrent reports whether a writer lease can still count as held for attribution: it names an
+// agent and a session to credit, and it is not stale — live, or unjudgeable but within the TTL, which counts
+// as occupied (#284). Attribution is stricter than the displayed state: a lease with no last_seen, or past
+// the TTL whatever its PID (a live PID past the TTL may only be a long turn for display purposes), never
+// credits a session — the event lands in the unkeyed bucket instead. The board asks this before crediting
+// an approval event to the leasing session, so a session on branch A is never credited for an approval of
+// branch B off a dead, expired or incomplete lease.
+func WriterLeaseCurrent(lease *WriterLease) bool {
+	if lease == nil || strings.TrimSpace(lease.Agent) == "" || strings.TrimSpace(lease.SessionID) == "" {
+		return false
+	}
+	if lease.LastSeen.IsZero() || time.Since(lease.LastSeen) >= writerLeaseTTL {
+		return false
+	}
+	state, _ := classifyWriterLease(lease)
+	return state != WriterStateStale
+}
+
 // leaseElsewhere names why the lease's PID means nothing here, or returns "" when the lease was written in this
 // host and PID namespace.
 func leaseElsewhere(lease *WriterLease) string {

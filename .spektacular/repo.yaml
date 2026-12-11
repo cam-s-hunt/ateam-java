@@ -1,0 +1,20 @@
+schema: 2
+written_by: dev
+description: Harness for coding agents (CLI, lifecycle hooks, MCP server, forge-synced PM board); the engagement agents work off this fork (cam-s-hunt/ateam-java, upstream C360Studio/ateam).
+role: tool
+tags:
+    - ateam
+    - harness
+    - georobotix
+source:
+    provider: file
+    config:
+        location: ..
+knowledge:
+    provider: file
+    config:
+        location: knowledge
+changelog:
+    provider: file
+    config:
+        directory: changelog
