@@ -691,6 +691,15 @@ func (s *Server) handleHandoff(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if sessionID == "" && !st.MetricsOff {
+		// The no-session write above saves through SetHandoffGuarded directly instead of
+		// SaveHandoffReleasingLease, so the cost-accounting event that save gets from there is appended here
+		// instead; a failing append never changes the response.
+		if err := state.AppendEvent(root, state.MetricsEvent{Event: state.MetricsHandoff, Agent: agent,
+			Branch: ho.Branch, SHA: ho.CheckpointSHA, Mode: string(st.Mode)}); err != nil {
+			log.Printf("metrics append: %v", err)
+		}
+	}
 
 	resp := handoffResponse{Handoff: ho, PRComment: "skipped (post=false)", WriterLeaseKept: kept}
 	switch {
@@ -929,14 +938,10 @@ func (s *Server) handleOpenSpecApprove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dir := "openspec/changes/" + req.Change + "/"
-	read := map[string]state.ForgeFile{}
-	for _, name := range []string{"proposal.md", "design.md", "tasks.md"} {
-		f, err := files.Read(ctx, head, dir+name)
-		if err != nil {
-			writeError(w, http.StatusBadGateway, err.Error())
-			return
-		}
-		read[name] = f
+	read, err := readChangeFiles(ctx, files, head, dir)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
 	}
 	if read["proposal.md"].Missing || read["tasks.md"].Missing {
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("%s has no proposal.md or tasks.md at %s", req.Change, head))
@@ -984,7 +989,40 @@ func (s *Server) handleOpenSpecApprove(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
 	}
+	recordApprovalMetrics(root, st, req, head, login, s.now())
 	writeJSON(w, http.StatusOK, map[string]string{"change": req.Change, "branch": req.Branch, "approved_by": login, "head": head})
+}
+
+// recordApprovalMetrics appends one cost-accounting event for a successful board approval, naming the change and
+// approver. It makes no forge call, and a failing append is logged, not returned — the response never changes.
+func recordApprovalMetrics(root string, st *state.State, req approveRequest, head, login string, now time.Time) {
+	if st.MetricsOff {
+		return
+	}
+	ev := state.MetricsEvent{Ts: now, Event: state.MetricsApproval, Branch: req.Branch, SHA: head,
+		Mode: string(st.Mode), Change: req.Change, Approver: login}
+	if st.Writer != nil {
+		ev.Session, ev.Agent = st.Writer.SessionID, st.Writer.Agent
+	}
+	if st.TaskLease != nil && st.TaskLease.Issue > 0 {
+		ev.Issue = st.TaskLease.Issue
+	}
+	if err := state.AppendEvent(root, ev); err != nil {
+		log.Printf("metrics append: %v", err)
+	}
+}
+
+// readChangeFiles reads the three change documents at head; a read failure is the caller's to report.
+func readChangeFiles(ctx context.Context, files state.ForgeFiles, head, dir string) (map[string]state.ForgeFile, error) {
+	read := map[string]state.ForgeFile{}
+	for _, name := range []string{"proposal.md", "design.md", "tasks.md"} {
+		f, err := files.Read(ctx, head, dir+name)
+		if err != nil {
+			return nil, err
+		}
+		read[name] = f
+	}
+	return read, nil
 }
 
 type syncRequest struct {

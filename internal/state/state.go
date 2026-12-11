@@ -644,10 +644,14 @@ type WriterLease struct {
 
 // State is the cached local state stored in gitignored .ateam/state.json.
 type State struct {
-	Mode             DisciplineMode `json:"mode"`
-	Forge            ForgeConfig    `json:"forge"`
-	Forges           []ForgeConfig  `json:"forges,omitempty"`
-	ForgesConfigured bool           `json:"forges_configured,omitempty"`
+	Mode DisciplineMode `json:"mode"`
+	// MetricsOff is the documented off switch for the local engagement cost accounting: when true, no metrics
+	// event appends. It rides in existing state (set "metrics_off": true in .ateam/state.json), so no new config
+	// surface is added (engagement-cost-accounting design D2).
+	MetricsOff       bool          `json:"metrics_off,omitempty"`
+	Forge            ForgeConfig   `json:"forge"`
+	Forges           []ForgeConfig `json:"forges,omitempty"`
+	ForgesConfigured bool          `json:"forges_configured,omitempty"`
 	// ForgesFromSettings marks Forge/Forges as copied from .agents/ateam.json, so a refresh after the list
 	// is removed (or the file is deleted or invalid) drops them; BoardForges holds the board-edited
 	// configuration that list shadowed, restored then (#333).
@@ -1478,6 +1482,9 @@ func (e *LeaseReleaseError) Unwrap() error { return e.Err }
 // failed removal after the save returns *LeaseReleaseError.
 func SaveHandoffReleasingLease(root string, h Handoff, force bool, callerSessionID string, mutate func(*State)) (*WriterLease, error) {
 	var kept *WriterLease
+	var metricsOn bool
+	var metricsMode DisciplineMode
+	var leaseErr *LeaseReleaseError
 	err := WithLock(root, func() error {
 		st, err := Load(root)
 		if err != nil {
@@ -1500,6 +1507,7 @@ func SaveHandoffReleasingLease(root string, h Handoff, force bool, callerSession
 		if err := Save(root, st); err != nil {
 			return err
 		}
+		metricsOn, metricsMode = !st.MetricsOff, st.Mode
 		if owned {
 			if err := os.Remove(WriterLeasePath(root)); err != nil && !os.IsNotExist(err) {
 				return &LeaseReleaseError{Err: err}
@@ -1507,6 +1515,12 @@ func SaveHandoffReleasingLease(root string, h Handoff, force bool, callerSession
 		}
 		return nil
 	})
+	if metricsOn && (err == nil || errors.As(err, &leaseErr)) {
+		// One saved handoff appends one cost-accounting event, outside the lock; a failed lease removal saved the
+		// handoff too, and the event append never fails the caller's handoff.
+		_ = AppendEvent(root, MetricsEvent{Event: MetricsHandoff, Session: h.SessionID, Agent: h.Agent,
+			Branch: h.Branch, SHA: h.CheckpointSHA, Mode: string(metricsMode)})
+	}
 	return kept, err
 }
 

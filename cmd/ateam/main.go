@@ -88,6 +88,8 @@ func run(args []string) int {
 		return runMutate(cwd, subArgs)
 	case "serve":
 		return runServe(cwd, subArgs)
+	case "stats":
+		return runStats(cwd, subArgs)
 	case "version", "--version", "-v":
 		if len(subArgs) > 0 && isHelp(subArgs[0]) {
 			fmt.Println("Usage: ateam version [--json]\n  Print the release and build commit; --json prints them as JSON.")
@@ -127,6 +129,7 @@ Commands:
   test-spec [--base <ref>]  Check Go, Vitest, and Rust test-to-spec citations (--base: only tests changed since <ref>)
   mutate [flags]      Run non-destructive Go -overlay mutation check (-pkg, -test, -file, -mutant, -expect/-expect-text)
   serve [flags]       Start embedded SvelteKit PM Board HTTP server (default 127.0.0.1:8420)
+  stats               Roll up the local engagement cost-accounting log per session as one JSON object (reads .ateam/metrics.jsonl, writes nothing)
   version [--json]    Print the release and build commit (also --version, -v)
 
 Run ateam <command> --help for a command's flags.`)
@@ -944,5 +947,37 @@ func runTestSpec(root string, args []string) int {
 		return 1
 	}
 	fmt.Println("test-spec: all discovered supported tests have valid citations")
+	return 0
+}
+
+// runStats prints the local engagement cost-accounting rollup: one JSON object with per-session turn counts,
+// durations, approvals and handoffs plus totals, read from .ateam/metrics.jsonl. It writes no file and contacts
+// no forge; a repository with no log prints the empty rollup and exits 0.
+func runStats(root string, args []string) int {
+	fs := flag.NewFlagSet("stats", flag.ContinueOnError)
+	fs.Usage = func() {
+		fmt.Println(`Usage: ateam stats
+
+Reads the local engagement cost-accounting log (.ateam/metrics.jsonl) and prints one JSON object
+rolling it up per session: turn counts, durations, approvals and handoffs, plus totals. Writes no
+file and contacts no forge; a repository with no log prints an empty rollup and exits 0.
+
+Flags:`)
+		fs.PrintDefaults()
+	}
+	if err := parseFlags(fs, args); err != nil {
+		return parseExit(err, 2)
+	}
+	if fs.NArg() != 0 {
+		fmt.Fprintf(os.Stderr, "ateam stats: unexpected argument %q\n", fs.Arg(0))
+		fs.Usage()
+		return 2
+	}
+	events, err := state.ReadEvents(root)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "ateam stats: %v\n", err)
+		return 1
+	}
+	printJSON(state.RollupMetrics(events))
 	return 0
 }

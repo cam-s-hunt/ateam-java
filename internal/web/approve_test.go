@@ -375,3 +375,46 @@ func TestApproveLogsWhetherTheCallerLookedLikeABrowser(t *testing.T) {
 		})
 	}
 }
+
+// spec: harness / Local engagement cost-accounting events
+func TestApproveAppendsMetricsEvent(t *testing.T) {
+	files := &fakeFiles{tree: approveTree(approveTasks)}
+	srv, h := approveServer(t, files)
+	rec := postApprove(srv, h, approveBody, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("approve = %d: %s", rec.Code, rec.Body.String())
+	}
+	events, err := state.ReadEvents(srv.currentRepo())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var approval *state.MetricsEvent
+	for i := range events {
+		if events[i].Event == state.MetricsApproval {
+			approval = &events[i]
+		}
+	}
+	if approval == nil {
+		t.Fatalf("no approval event appended: %+v", events)
+	}
+	if approval.Change != "alpha" || approval.Approver != "Ann Owner" || approval.Branch != "claude/alpha" || approval.SHA != "headsha" {
+		t.Errorf("approval event = %+v, want change alpha, approver Ann Owner, branch claude/alpha at head headsha", *approval)
+	}
+}
+
+// spec: harness / Local engagement cost-accounting events
+func TestApprovalRefusalsAppendNoEvent(t *testing.T) {
+	files := &fakeFiles{tree: approveTree(approveTasks), writeErr: fmt.Errorf("tasks.md: %w", state.ErrForgeConflict)}
+	srv, h := approveServer(t, files)
+	rec := postApprove(srv, h, approveBody, nil)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("approve = %d: %s", rec.Code, rec.Body.String())
+	}
+	events, err := state.ReadEvents(srv.currentRepo())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 0 {
+		t.Errorf("refused approval appended %d events: %+v", len(events), events)
+	}
+}

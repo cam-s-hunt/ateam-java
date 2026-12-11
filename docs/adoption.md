@@ -233,7 +233,7 @@ ATeam does not govern what data leaves the machine, who can see the result, whic
 | Egress | ATeam's own network calls go to the forge (sync, pickup, handoff comments, commit statuses, the merge gate). The agent's prompts, file contents and command output go to its model provider through the host. | The host's provider and telemetry settings, and your account or organization agreement with the model provider |
 | Audience | Handoff comments, review records and commit statuses are written to the PR. On a public repository anyone can read them, and the PR body, branch names and commits too. | The repository's visibility on the forge. Keep private data out of a public repository's PRs |
 | Effectful tools | Hooks run `ateam hook` and never block or grant a tool. The reviewer contract asks for a read-only review, but nothing in ateam enforces it. | The host's permission and sandbox settings, for example `permissions` in `.claude/settings.json` and `sandbox_mode` and `approval_policy` in `.codex/config.toml`, for both the implementing and the reviewing session |
-| Spend | No bound. ateam records no usage or cost and sets no budget. | The model provider's spend limits, or the host's own limit if it has one |
+| Spend | No bound. ateam sets no budget and records no tokens or cost; its engagement cost-accounting record is local timing and identity events only (turn boundaries, approvals, handoffs), carries no prompt text, never leaves the machine, and turns off with `"metrics_off": true` in `.ateam/state.json`, rolled up by `ateam stats`. The record describes work; it is not evidence about harness effects. | The model provider's spend limits, or the host's own limit if it has one |
 
 ## Hooks outside the project settings
 

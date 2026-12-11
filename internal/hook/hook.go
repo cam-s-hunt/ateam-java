@@ -117,6 +117,44 @@ func Probe(root, flagEvent string) (Output, error) {
 	return handle(root, flagEvent, "", strings.NewReader(`{}`), "", false)
 }
 
+// recordMetricsEvent best-effort appends one engagement cost-accounting event: a failing or slow append never
+// changes the hook's output or exit status, so the error is dropped by design. It records nothing without a
+// session id — which also keeps ateam doctor's Probe runs out of the log — and nothing while the documented
+// off switch stands ("metrics_off": true in .ateam/state.json). The event carries only what the hook already
+// resolved: session, agent, mode, branch and head, plus the task lease's issue when one exists.
+func recordMetricsEvent(root string, st *state.State, sessionID, br, sha, event string) {
+	if sessionID == "" || st == nil || st.MetricsOff {
+		return
+	}
+	ev := state.MetricsEvent{Event: event, Session: sessionID, Agent: st.CurrentAgent, Mode: string(st.Mode),
+		Branch: br, SHA: sha}
+	if st.TaskLease != nil && st.TaskLease.Issue > 0 {
+		ev.Issue = st.TaskLease.Issue
+	}
+	_ = state.AppendEvent(root, ev)
+}
+
+// scanSessionStart refreshes the cached scans the session-start context is built from and returns the joined
+// scan errors for HoldScanError: a failed hold or queue scan is named, a failed shortcut scan is ignored, as
+// before the extraction.
+func scanSessionStart(root string, st *state.State) string {
+	var scanErrs []string
+	if shortcuts, err := state.ScanShortcuts(root); err == nil {
+		st.Shortcuts = shortcuts
+	}
+	if holds, err := state.ScanHolds(root); err == nil {
+		st.Holds = holds
+	} else {
+		scanErrs = append(scanErrs, err.Error())
+	}
+	if queue, err := state.ScanOpenSpecQueue(root); err == nil {
+		st.OpenSpecQueue = queue
+	} else {
+		scanErrs = append(scanErrs, err.Error())
+	}
+	return strings.Join(scanErrs, "; ")
+}
+
 // refreshWriterLease is best-effort: a lease write never fails a hook. A read-only session (#315) or one on the
 // default branch (#547) writes none.
 // refreshWriterLease leaves another session's live lease in place, so a session session-start kept off the lease
@@ -158,21 +196,7 @@ func handle(root, flagEvent, flagAgent string, stdin io.Reader, envSessionID str
 
 	switch ev {
 	case "session-start":
-		if shortcuts, err := state.ScanShortcuts(root); err == nil {
-			st.Shortcuts = shortcuts
-		}
-		var scanErrs []string
-		if holds, err := state.ScanHolds(root); err == nil {
-			st.Holds = holds
-		} else {
-			scanErrs = append(scanErrs, err.Error())
-		}
-		if queue, err := state.ScanOpenSpecQueue(root); err == nil {
-			st.OpenSpecQueue = queue
-		} else {
-			scanErrs = append(scanErrs, err.Error())
-		}
-		st.HoldScanError = strings.Join(scanErrs, "; ")
+		st.HoldScanError = scanSessionStart(root, st)
 		reconcileSessionStartHandoffs(root, flagAgent, br, sha, wtHeadChanged, st)
 		ctxText := state.BuildPickupSummary(st)
 		if cwd, err := os.Getwd(); err == nil {
@@ -192,6 +216,7 @@ func handle(root, flagEvent, flagAgent string, stdin io.Reader, envSessionID str
 		if st.Mode != state.ModeOff {
 			ctxText += "\n\n" + LadderPrompt(st.Mode)
 		}
+		recordMetricsEvent(root, st, sessionID, br, sha, state.MetricsSessionStart)
 		return buildOutputForAgent(flagAgent, "SessionStart", ctxText), nil
 
 	case "before-prompt":
@@ -315,6 +340,7 @@ func handle(root, flagEvent, flagAgent string, stdin io.Reader, envSessionID str
 		if heldBy != "" {
 			return buildOutputForAgent(flagAgent, "PreCompact", fmt.Sprintf("No auto-handoff saved before compaction: handoff slot %s is held by %s and was not overwritten. Reconcile via /pickup.", updated.CurrentHandoffKey(), heldBy)), nil
 		}
+		recordMetricsEvent(root, st, sessionID, br, sha, state.MetricsHandoff)
 		return buildOutputForAgent(flagAgent, "PreCompact", "Auto-handoff checkpoint saved before compaction:\n"+state.FormatFiveFieldPrompt(*updated.LastHandoff)), nil
 
 	case "turn-end":
@@ -331,6 +357,7 @@ func handle(root, flagEvent, flagAgent string, stdin io.Reader, envSessionID str
 		}); err != nil {
 			return Output{}, err
 		}
+		recordMetricsEvent(root, st, sessionID, br, sha, state.MetricsTurnEnd)
 		if isAntigravityAgent(flagAgent) {
 			return Output{Decision: "allow"}, nil
 		}

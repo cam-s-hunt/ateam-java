@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "entries": {
+    "gotchas/revive-function-length-gate.md": {
+      "created": "2026-12-10T22:49:59.455046331Z",
+      "tracked_since": "2026-12-10T22:49:59.455046331Z",
+      "discoveries": {
+        "count": 0
+      },
+      "retrievals": {
+        "count": 0
+      }
+    },
+    "gotchas/ui-npm-ci-for-spec-checks.md": {
+      "created": "2026-12-10T22:49:59.461844329Z",
+      "tracked_since": "2026-12-10T22:49:59.461844329Z",
+      "discoveries": {
+        "count": 0
+      },
+      "retrievals": {
+        "count": 0
+      }
+    }
+  }
+}
