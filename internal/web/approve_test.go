@@ -514,15 +514,18 @@ func TestApproveCreditsOnlyTheMatchingCurrentLease(t *testing.T) {
 // spec: harness / Local engagement cost-accounting events
 func TestApproveRevalidatesBranchAndLeaseAtCompletion(t *testing.T) {
 	// The forge round-trip can take a minute: the branch or writer lease that the request-time snapshot
-	// saw may have changed while the forge answered. Attribution is bound at both ends from the live
-	// checkout, not off the snapshot: a branch that moved on or off, or a lease gone stale, replaced or
-	// expired mid-approval, lands the event unkeyed and unnamed — however it would have been credited
-	// at either single end alone. A writer replaced mid-approval is a different writer, so the event
-	// goes unkeyed rather than crediting the replacement. The issue rides only while the task lease
-	// behind the request-time association still holds at completion.
+	// saw may have changed — or been renewed — while the forge answered. Attribution is bound at both
+	// ends: eligibility is captured at request time, then the current records are re-checked at
+	// completion, so a lease renewed under the same identity before its expiry keeps its credit while a
+	// branch that moved on or off, or a lease gone stale, replaced or released mid-approval, lands the
+	// event unkeyed and unnamed — however it would have been credited at either single end alone.
+	base := time.Date(2026, 11, 10, 9, 0, 0, 0, time.UTC)
 	cases := []struct {
 		name      string
 		startBr   string
+		seedLease *state.WriterLease
+		taskLease string
+		nowSeq    []time.Time
 		flip      func(t *testing.T, root string)
 		wantSess  string
 		wantAgent string
@@ -580,6 +583,44 @@ func TestApproveRevalidatesBranchAndLeaseAtCompletion(t *testing.T) {
 			},
 			wantSess: "s-1", wantAgent: "claude", wantIssue: 0,
 		},
+		{
+			// The snapshot's own expiry passes while the forge answers, and the same writer renews under
+			// the same identity. Eligibility is captured at request time and checked against the renewal's
+			// current record at completion, so the credit survives: the snapshot's stale copy decides
+			// nothing.
+			name: "writer lease renewed by the same writer before expiry stays credited",
+			seedLease: &state.WriterLease{Agent: "claude", SessionID: "s-1",
+				LastSeen: time.Now().Add(-10*time.Minute + time.Second).UTC()},
+			flip: func(t *testing.T, root string) {
+				lease := state.WriterLease{Agent: "claude", SessionID: "s-1", LastSeen: time.Now().UTC()}
+				data, err := json.Marshal(lease)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(state.WriterLeasePath(root), data, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				// Outlast the snapshot's original expiry before completion: with the old completion-time
+				// judgment on the snapshot this would have been judged expired and the event unkeyed.
+				time.Sleep(2500 * time.Millisecond)
+			},
+			wantSess: "s-1", wantAgent: "claude", wantIssue: 42,
+		},
+		{
+			// The request-time capture reads the task lease just before its expiry; the same lease id is
+			// renewed during the forge round-trip. The issue rides the lease's identity and its current
+			// expiry at completion, not the snapshot's: the renewal before expiry keeps the issue.
+			name:      "task lease renewed under the same id before expiry keeps the issue",
+			taskLease: `{"id":"lease-1","issue":42,"holder":"claude","expires_at":"` + base.Add(30*time.Second).Format(time.RFC3339) + `","source":"test"}`,
+			nowSeq:    []time.Time{base, base.Add(time.Minute)},
+			flip: func(t *testing.T, root string) {
+				renewed := `{"id":"lease-1","issue":42,"holder":"claude","expires_at":"2999-01-01T00:00:00Z","source":"test"}`
+				if err := os.WriteFile(filepath.Join(root, ".ateam", "task-lease.json"), []byte(renewed), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			},
+			wantSess: "s-1", wantAgent: "claude", wantIssue: 42,
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -590,10 +631,30 @@ func TestApproveRevalidatesBranchAndLeaseAtCompletion(t *testing.T) {
 			if startBr == "" {
 				startBr = "claude/alpha"
 			}
-			seedApproveState(t, root, startBr, &state.WriterLease{Agent: "claude", SessionID: "s-1", LastSeen: time.Now().UTC()})
-			lease := `{"id":"lease-1","issue":42,"holder":"claude","expires_at":"2999-01-01T00:00:00Z","source":"test"}`
+			seedLease := tc.seedLease
+			if seedLease == nil {
+				seedLease = &state.WriterLease{Agent: "claude", SessionID: "s-1", LastSeen: time.Now().UTC()}
+			}
+			seedApproveState(t, root, startBr, seedLease)
+			lease := tc.taskLease
+			if lease == "" {
+				lease = `{"id":"lease-1","issue":42,"holder":"claude","expires_at":"2999-01-01T00:00:00Z","source":"test"}`
+			}
 			if err := os.WriteFile(filepath.Join(root, ".ateam", "task-lease.json"), []byte(lease), 0o600); err != nil {
 				t.Fatal(err)
+			}
+			if len(tc.nowSeq) > 0 {
+				// An advancing clock: the request-time capture reads the first value, later reads the
+				// last, clamped to it — the forge round-trip's other s.now calls must not step past.
+				seq := tc.nowSeq
+				i := 0
+				srv.now = func() time.Time {
+					v := seq[i]
+					if i < len(seq)-1 {
+						i++
+					}
+					return v
+				}
 			}
 			files.onLogin = func() { tc.flip(t, root) }
 			if rec := postApprove(srv, h, approveBody, nil); rec.Code != http.StatusOK {
