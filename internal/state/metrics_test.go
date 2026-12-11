@@ -2,10 +2,12 @@ package state
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -219,7 +221,14 @@ func TestRollupMetricsGroupsPerSession(t *testing.T) {
 	base := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
 	events := []MetricsEvent{
 		{Ts: base, Event: MetricsSessionStart, Session: "s-1", Agent: "claude", Branch: "claude/alpha", SHA: "abc"},
-		{Ts: base.Add(90 * time.Second), Event: MetricsTurnEnd, Session: "s-1", Agent: "claude", Branch: "claude/alpha", SHA: "abc"},
+		// The first prompt comes 10 minutes after session-start: that idle gap anchors no turn.
+		{Ts: base.Add(10 * time.Minute), Event: MetricsTurnStart, Session: "s-1"},
+		{Ts: base.Add(11*time.Minute + 30*time.Second), Event: MetricsTurnEnd, Session: "s-1", Agent: "claude", Branch: "claude/alpha", SHA: "abc"},
+		// A second turn 30 minutes later: the inter-turn gap belongs to no turn either.
+		{Ts: base.Add(41 * time.Minute), Event: MetricsTurnStart, Session: "s-1"},
+		{Ts: base.Add(42 * time.Minute), Event: MetricsTurnEnd, Session: "s-1"},
+		// An interrupted turn: a start with no end adds no duration and counts no turn.
+		{Ts: base.Add(60 * time.Minute), Event: MetricsTurnStart, Session: "s-1"},
 		{Ts: base, Event: MetricsHandoff, Session: "s-1", Agent: "claude"},
 		{Ts: base, Event: MetricsTurnEnd, Session: "s-2"},                          // no paired start: counted, no duration
 		{Ts: base, Event: MetricsApproval, Change: "alpha", Approver: "Ann Owner"}, // board: no session key
@@ -228,15 +237,29 @@ func TestRollupMetricsGroupsPerSession(t *testing.T) {
 	if len(rollup.Sessions) != 2 {
 		t.Fatalf("sessions = %+v, want s-1 then s-2 in first-seen order", rollup.Sessions)
 	}
-	if s := rollup.Sessions[0]; s.Session != "s-1" || s.Turns != 1 || s.DurationMS != 90000 || s.Handoffs != 1 ||
+	// Timing oracle, computed independently of the rollup: 90 s + 60 s of turn time.
+	wantDuration := int64(90000 + 60000)
+	if s := rollup.Sessions[0]; s.Session != "s-1" || s.Turns != 2 || s.DurationMS != wantDuration || s.Handoffs != 1 ||
 		s.Agent != "claude" || s.Branch != "claude/alpha" || s.SHA != "abc" {
-		t.Errorf("s-1 rollup = %+v", s)
+		t.Errorf("s-1 rollup = %+v, want 2 turns of %d ms total, 1 handoff, and the session identities", s, wantDuration)
 	}
 	if s := rollup.Sessions[1]; s.Session != "s-2" || s.Turns != 1 || s.DurationMS != 0 {
 		t.Errorf("s-2 rollup = %+v, want one turn and no duration without a paired start", s)
 	}
-	if tot := rollup.Totals; tot.Sessions != 2 || tot.Turns != 2 || tot.Approvals != 1 || tot.Handoffs != 1 || tot.DurationMS != 90000 {
-		t.Errorf("totals = %+v", tot)
+	if tot := rollup.Totals; tot.Sessions != 2 || tot.Turns != 3 || tot.Approvals != 1 || tot.Handoffs != 1 || tot.DurationMS != wantDuration {
+		t.Errorf("totals = %+v, want %d ms across 3 turns", tot, wantDuration)
+	}
+}
+
+// spec: harness / Stats rollup command
+func TestRollupMetricsSessionStartAnchorsNoDuration(t *testing.T) {
+	base := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
+	rollup := RollupMetrics([]MetricsEvent{
+		{Ts: base, Event: MetricsSessionStart, Session: "s-1"},
+		{Ts: base.Add(time.Hour), Event: MetricsTurnEnd, Session: "s-1"},
+	})
+	if s := rollup.Sessions[0]; s.Turns != 1 || s.DurationMS != 0 {
+		t.Errorf("rollup = %+v, want the hour after session-start excluded: only turn-start pairs a duration", s)
 	}
 }
 
@@ -248,5 +271,185 @@ func TestRollupMetricsEmptyIsNonNull(t *testing.T) {
 	}
 	if rollup.Totals != (Totals{}) {
 		t.Errorf("totals = %+v, want zeros", rollup.Totals)
+	}
+}
+
+// spec: harness / Local engagement cost-accounting events
+func TestMetricsSessionPathContainsUnsafeSessionIDs(t *testing.T) {
+	root := t.TempDir()
+	unsafe := []string{
+		"../../escape",
+		"a/b",
+		"./x/../y",
+		"..",
+		".",
+		"unkeyed-somehost",
+		strings.Repeat("s", metricsNameLimit+1),
+		"evil\x00name",
+	}
+	for _, sess := range unsafe {
+		path := MetricsSessionPath(root, sess)
+		rel, err := filepath.Rel(MetricsDir(root), path)
+		if err != nil || rel != filepath.Base(rel) || rel == "" {
+			t.Fatalf("session %q maps to %q, which is not one contained component under metrics/", sess, path)
+		}
+		if err := AppendEvent(root, MetricsEvent{Event: MetricsTurnEnd, Session: sess}); err != nil {
+			t.Fatalf("append for session %q = %v, want it contained and written", sess, err)
+		}
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("mapped log for session %q missing: %v", sess, err)
+		}
+	}
+	events, err := ReadEvents(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != len(unsafe) {
+		t.Fatalf("events = %d, want %d: an unsafe session id lost or merged an event", len(events), len(unsafe))
+	}
+	got := map[string]bool{}
+	for _, ev := range events {
+		got[ev.Session] = true
+	}
+	for _, sess := range unsafe {
+		if !got[sess] {
+			t.Errorf("the original session id %q did not survive into the event log", sess)
+		}
+	}
+}
+
+// spec: harness / Local engagement cost-accounting events
+func TestAppendEventRefusesNonRegularLogFile(t *testing.T) {
+	root := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "outside.jsonl")
+	if err := os.WriteFile(outside, []byte("keep me\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(MetricsDir(root), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, MetricsSessionPath(root, "s-1")); err != nil {
+		t.Fatal(err)
+	}
+	if err := AppendEvent(root, MetricsEvent{Event: MetricsTurnEnd, Session: "s-1"}); err == nil {
+		t.Error("append through a symlinked metrics log succeeded; want refusal")
+	}
+	if data, err := os.ReadFile(outside); err != nil || string(data) != "keep me\n" {
+		t.Errorf("outside file = %q, %v; want it untouched", data, err)
+	}
+	if err := os.MkdirAll(MetricsSessionPath(root, "s-2"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := AppendEvent(root, MetricsEvent{Event: MetricsTurnEnd, Session: "s-2"}); err == nil {
+		t.Error("append onto a directory metrics log succeeded; want refusal")
+	}
+}
+
+// spec: harness / Local engagement cost-accounting events
+func TestAppendEventDelimitsTornTailSoNextEventSurvives(t *testing.T) {
+	root := t.TempDir()
+	if err := AppendEvent(root, MetricsEvent{Event: MetricsSessionStart, Session: "s-1"}); err != nil {
+		t.Fatal(err)
+	}
+	// A crash mid-write leaves a fragment with no trailing newline.
+	f, err := os.OpenFile(MetricsSessionPath(root, "s-1"), os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(`{"event": "turn-e`); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := AppendEvent(root, MetricsEvent{Event: MetricsTurnEnd, Session: "s-1"}); err != nil {
+		t.Fatal(err)
+	}
+	events, err := ReadEvents(root)
+	if err != nil {
+		t.Fatalf("ReadEvents over a delimited torn tail = %v, want no error", err)
+	}
+	if len(events) != 2 || events[0].Event != MetricsSessionStart || events[1].Event != MetricsTurnEnd {
+		t.Fatalf("events = %+v, want the session-start and the event appended after the torn fragment", events)
+	}
+}
+
+// spec: harness / Local engagement cost-accounting events
+func TestAppendEventSkipsWhenStateLockHeldPastBudget(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, ".ateam"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(filepath.Join(root, ".ateam", "state.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	release := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		<-release
+		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		_ = f.Close()
+	}()
+	start := time.Now()
+	err = appendEventBounded(root, MetricsEvent{Event: MetricsTurnEnd, Session: "s-1"}, 20*time.Millisecond)
+	if elapsed := time.Since(start); !errors.Is(err, ErrMetricsLockBusy) {
+		t.Fatalf("append while the state lock is held = %v, want ErrMetricsLockBusy", err)
+	} else if elapsed > 500*time.Millisecond {
+		t.Errorf("bounded append waited %v; want it to give up near its budget", elapsed)
+	}
+	close(release)
+	<-done // the holder's unlock has landed before the retry loop starts
+	var appended error
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		appended = AppendEvent(root, MetricsEvent{Event: MetricsTurnEnd, Session: "s-1"})
+		if appended == nil || !errors.Is(appended, ErrMetricsLockBusy) || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if appended != nil {
+		t.Fatalf("append after the lock was released = %v", appended)
+	}
+	if events, err := ReadEvents(root); err != nil || len(events) != 1 {
+		t.Fatalf("events = %+v, %v; want the one appended after release", events, err)
+	}
+}
+
+// spec: harness / Stats rollup command
+func TestReadEventsEnumeratesLiteralDirectoryAndSkipsNonLogs(t *testing.T) {
+	// A checkout path carrying glob metacharacters: Glob here matches nothing, literal enumeration finds the log.
+	root := filepath.Join(t.TempDir(), "client[west]")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := AppendEvent(root, MetricsEvent{Event: MetricsTurnEnd, Session: "s-1"}); err != nil {
+		t.Fatal(err)
+	}
+	// Decoys that must never be read: a non-log file, a directory, and a symlink whose target holds an event.
+	if err := os.WriteFile(filepath.Join(MetricsDir(root), "notes.txt"), []byte("not a log\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(MetricsDir(root), "inner.jsonl"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ghost := filepath.Join(t.TempDir(), "ghost.jsonl")
+	if err := os.WriteFile(ghost, []byte(`{"ts":"2026-01-01T00:00:00Z","event":"ghost"}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(ghost, filepath.Join(MetricsDir(root), "link.jsonl")); err != nil {
+		t.Fatal(err)
+	}
+	events, err := ReadEvents(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 1 || events[0].Session != "s-1" || events[0].Event != MetricsTurnEnd {
+		t.Fatalf("events = %+v, want only the real log under the bracketed checkout path", events)
 	}
 }

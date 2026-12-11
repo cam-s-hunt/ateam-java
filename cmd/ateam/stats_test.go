@@ -67,6 +67,7 @@ func TestStatsRollsUpRecordedEvents(t *testing.T) {
 	base := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
 	events := []state.MetricsEvent{
 		{Ts: base, Event: state.MetricsSessionStart, Session: "s-1", Agent: "claude"},
+		{Ts: base, Event: state.MetricsTurnStart, Session: "s-1", Agent: "claude"},
 		{Ts: base.Add(2 * time.Minute), Event: state.MetricsTurnEnd, Session: "s-1", Agent: "claude"},
 		{Ts: base, Event: state.MetricsHandoff, Session: "s-1"},
 		{Ts: base, Event: state.MetricsApproval, Change: "alpha", Approver: "Ann Owner"},

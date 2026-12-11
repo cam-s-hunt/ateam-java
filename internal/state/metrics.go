@@ -1,17 +1,23 @@
 package state
 
 import (
+	"crypto/sha256"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 )
 
 // Event names the engagement cost-accounting log distinguishes.
 const (
 	MetricsSessionStart = "session-start"
+	MetricsTurnStart    = "turn-start"
 	MetricsTurnEnd      = "turn-end"
 	MetricsApproval     = "approval"
 	MetricsHandoff      = "handoff"
@@ -25,10 +31,57 @@ func MetricsDir(root string) string {
 	return filepath.Join(root, "metrics")
 }
 
-// MetricsSessionPath is the append-only JSONL log of one session. Per-session files mean concurrent machines
-// never share a file, so git merges never conflict.
+// metricsNameLimit bounds how long a session id may be to name its own log verbatim.
+const metricsNameLimit = 120
+
+// MetricsSessionPath is the append-only JSONL log of one session: always one contained file directly under
+// the tracked metrics/ directory. Session ids arrive from hook payloads, CLI flags, MCP and web callers and
+// are not fully trusted, so they are mapped to a safe single-component file name (metricsFileName): no id
+// can carry the path out of metrics/. The session itself is preserved in every event (MetricsEvent.Session),
+// which is what the rollup keys on. Per-session files mean concurrent machines usually never share a file,
+// so git merges usually do not conflict — the sessionless bucket is hostname-keyed and can still be shared.
 func MetricsSessionPath(root, session string) string {
-	return filepath.Join(MetricsDir(root), session+".jsonl")
+	return filepath.Join(MetricsDir(root), metricsFileName(session))
+}
+
+// metricsFileName maps a session id to a bounded single-component file name. A plain id (letters, digits,
+// dot, dash and underscore only, within bounds, not all dots, not claiming the sessionless "unkeyed-"
+// namespace) passes through verbatim to keep the human-readable metrics/<session>.jsonl layout; anything
+// else becomes "sess-<sanitized prefix>-<sha256 of the full id>", collision-resistant and distinct from the
+// unkeyed bucket's namespace. Containment is absolute; two deliberately crafted ids could still name one
+// file, which merges their lines without misattributing them (every event carries its own session).
+func metricsFileName(session string) string {
+	if isPlainSessionName(session) {
+		return session + ".jsonl"
+	}
+	sum := sha256.Sum256([]byte(session))
+	prefix := sanitizeHostName(session)
+	if len(prefix) > 32 {
+		prefix = prefix[:32]
+	}
+	prefix = strings.TrimRight(prefix, "-.")
+	if prefix == "" {
+		prefix = "unknown"
+	}
+	return fmt.Sprintf("sess-%s-%x.jsonl", prefix, sum[:8])
+}
+
+// isPlainSessionName reports whether a session id is safe to use verbatim as a single-component file name.
+func isPlainSessionName(session string) bool {
+	if session == "" || len(session) > metricsNameLimit || strings.HasPrefix(session, "unkeyed-") {
+		return false
+	}
+	if strings.Trim(session, ".") == "" {
+		return false // "." or "..": all dots name no file
+	}
+	for i := 0; i < len(session); i++ {
+		switch c := session[i]; {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', c == '.', c == '-', c == '_':
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // MetricsUnkeyedPath is the bucket for events no session keys — a board approval with no writer lease held, say.
@@ -79,18 +132,66 @@ type MetricsEvent struct {
 	Approver string    `json:"approver,omitempty"`
 }
 
+// ErrMetricsLockBusy reports that the append's bounded state-lock acquisition timed out and the event was
+// skipped. Cost-accounting events are best effort: hooks run under a 100ms hard ceiling, so a metrics append
+// never waits on a lock held longer than metricsLockBudget.
+var ErrMetricsLockBusy = errors.New("state lock busy")
+
+// metricsLockBudget bounds how long a best-effort metrics append waits for the state lock before skipping.
+const metricsLockBudget = 50 * time.Millisecond
+
 // AppendEvent appends one event as a single JSON line to the session's file under the tracked metrics/
 // directory, creating it when missing; sessionless events go to the hostname-keyed unkeyed bucket. The append
-// runs under the same state lock every other writer takes, so events serialize against each other. Hooks only
-// write files and never run git — the project commits the metrics/ files through its normal workflow. Callers
-// on the hook path drop the error: a failing append never changes a hook's output or exit status.
+// runs under the same state lock every other writer takes, so events serialize against each other, but its
+// acquisition is bounded: a lock held past metricsLockBudget skips the append with ErrMetricsLockBusy rather
+// than blocking hook output. The recording switch ("metrics_off") is re-checked authoritatively under the
+// lock, so a disable preceding the write is always observed. Hooks only write files and never run git — the
+// project commits the metrics/ files through its normal workflow. Callers on the hook path drop the error: a
+// failing append never changes a hook's output or exit status.
 func AppendEvent(root string, ev MetricsEvent) error {
-	return WithLock(root, func() error {
-		return appendEventUnderLock(root, ev)
-	})
+	return appendEventBounded(root, ev, metricsLockBudget)
+}
+
+func appendEventBounded(root string, ev MetricsEvent, budget time.Duration) error {
+	dir := filepath.Join(root, ".ateam")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fmt.Errorf("create .ateam dir: %w", err)
+	}
+	f, err := os.OpenFile(filepath.Join(dir, "state.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return fmt.Errorf("open state lock: %w", err)
+	}
+	deadline := time.Now().Add(budget)
+	for {
+		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) {
+			_ = f.Close()
+			return fmt.Errorf("acquire state lock: %w", err)
+		}
+		if !time.Now().Before(deadline) {
+			_ = f.Close()
+			return ErrMetricsLockBusy
+		}
+		time.Sleep(time.Millisecond)
+	}
+	defer func() {
+		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		_ = f.Close()
+	}()
+	return appendEventUnderLock(root, ev)
 }
 
 func appendEventUnderLock(root string, ev MetricsEvent) error {
+	// The off switch is checked here, under the append lock, so every caller observes a disable that
+	// preceded the write: a snapshot read before a slow forge round-trip (the board approval path) must
+	// not resurrect recording. An unreadable state file counts as recording: the switch is a request,
+	// and a corrupt cache is not one.
+	if st, err := Load(root); err == nil && st.MetricsOff {
+		return nil
+	}
 	if ev.Ts.IsZero() {
 		ev.Ts = time.Now().UTC()
 	}
@@ -106,11 +207,34 @@ func appendEventUnderLock(root string, ev MetricsEvent) error {
 	if ev.Session == "" {
 		path = MetricsUnkeyedPath(root)
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	// The log must be a regular file inside metrics/: refuse a planted symlink or other non-regular
+	// entry rather than following it out of the directory.
+	if li, err := os.Lstat(path); err == nil && (li.Mode()&os.ModeSymlink != 0 || !li.Mode().IsRegular()) {
+		return fmt.Errorf("metrics log %s is not a regular file", filepath.Base(path))
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o644)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
+	if info, err := f.Stat(); err != nil {
+		return err
+	} else if !info.Mode().IsRegular() {
+		return fmt.Errorf("metrics log %s is not a regular file", filepath.Base(path))
+	}
+	if _, err := f.Seek(0, io.SeekEnd); err != nil {
+		return err
+	}
+	// A crashed write can leave the log unterminated; delimit that torn tail so this event starts on
+	// its own line and survives later reads instead of being joined onto and lost with the fragment.
+	if info, err := f.Stat(); err == nil && info.Size() > 0 {
+		tail := make([]byte, 1)
+		if _, err := f.ReadAt(tail, info.Size()-1); err == nil && tail[0] != '\n' {
+			if _, err := f.Write([]byte("\n")); err != nil {
+				return err
+			}
+		}
+	}
 	_, err = f.Write(append(line, '\n'))
 	return err
 }
@@ -118,16 +242,24 @@ func appendEventUnderLock(root string, ev MetricsEvent) error {
 // ReadEvents reads every metrics/*.jsonl file and returns its events merge-sorted by timestamp, so the rollup
 // sees one coherent history across sessions and machines. A missing directory is empty, not an error. Lines
 // that are not valid JSON or carry no event name are skipped rather than failing the read, so one torn line
-// cannot hide the rest of the history.
+// cannot hide the rest of the history. The directory is enumerated literally, not globbed: a checkout path
+// can carry glob metacharacters (client[west] and the like) that Glob would misread as a pattern and match
+// nothing. Only regular entries directly in metrics/ are logs — never directories, symlinks or other files.
 func ReadEvents(root string) ([]MetricsEvent, error) {
-	files, err := filepath.Glob(filepath.Join(MetricsDir(root), "*.jsonl"))
+	dir := MetricsDir(root)
+	entries, err := os.ReadDir(dir)
 	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
 		return nil, err
 	}
-	sort.Strings(files)
 	var events []MetricsEvent
-	for _, path := range files {
-		fileEvents, err := readEventFile(path)
+	for _, entry := range entries {
+		if !entry.Type().IsRegular() || !strings.HasSuffix(entry.Name(), ".jsonl") {
+			continue
+		}
+		fileEvents, err := readEventFile(filepath.Join(dir, entry.Name()))
 		if err != nil {
 			return nil, err
 		}
@@ -166,8 +298,8 @@ type StatsRollup struct {
 	Totals   Totals          `json:"totals"`
 }
 
-// SessionRollup rolls one session's events up: turn counts, the duration of its paired session-start to turn-end
-// turns, approvals and handoffs keyed to it, and the last-seen agent, branch and head commit.
+// SessionRollup rolls one session's events up: turn counts, the duration of its turn-start to turn-end turns,
+// approvals and handoffs keyed to it, and the last-seen agent, branch and head commit.
 type SessionRollup struct {
 	Session    string `json:"session"`
 	Agent      string `json:"agent,omitempty"`
@@ -195,7 +327,11 @@ func RollupMetrics(events []MetricsEvent) StatsRollup {
 	rollup := StatsRollup{Sessions: []SessionRollup{}, Totals: Totals{}}
 	bySession := map[string]*SessionRollup{}
 	var order []string
-	starts := map[string][]time.Time{} // pending session-starts, paired FIFO with each session's turn-ends
+	// Pending turn-starts, paired FIFO with each session's turn-ends: a turn's duration is prompt boundary
+	// to boundary, so the idle gap before the first prompt and between turns belongs to no turn. A turn
+	// whose start was interrupted (no turn-end) counts as no duration and no turn; a turn-end without a
+	// pending start still counts the turn. Session-start events identify the session but anchor no duration.
+	starts := map[string][]time.Time{}
 	for _, ev := range events {
 		sess := ev.Session
 		sr := bySession[sess]
@@ -216,7 +352,7 @@ func RollupMetrics(events []MetricsEvent) StatsRollup {
 			}
 		}
 		switch ev.Event {
-		case MetricsSessionStart:
+		case MetricsTurnStart:
 			starts[sess] = append(starts[sess], ev.Ts)
 		case MetricsTurnEnd:
 			rollup.Totals.Turns++
