@@ -24,7 +24,13 @@
         "count": 0
       },
       "retrievals": {
-        "count": 0
+        "count": 1,
+        "last": "2026-12-11T17:45:23.303762125Z",
+        "recent": [
+          {
+            "at": "2026-12-11T17:45:23.303762125Z"
+          }
+        ]
       }
     },
     "gotchas/revive-function-length-gate.md": {

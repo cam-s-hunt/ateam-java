@@ -368,6 +368,58 @@ func TestAppendEventRefusesNonRegularLogFile(t *testing.T) {
 }
 
 // spec: harness / Local engagement cost-accounting events
+func TestAppendEventRefusesInCheckoutLeafSymlink(t *testing.T) {
+	// The same rule from both sides: the reader skips a symlink leaf, so the append must refuse it too.
+	// An in-checkout link to a real file would otherwise take events where stats never looks, and a
+	// dangling link would create its target.
+	cases := []struct {
+		name     string
+		dangling bool
+	}{
+		{name: "link to a file in the checkout"},
+		{name: "dangling link", dangling: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			sink := filepath.Join(root, "sink.jsonl")
+			if !tc.dangling {
+				if err := os.WriteFile(sink, []byte("keep me\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.MkdirAll(MetricsDir(root), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			rel, err := filepath.Rel(MetricsDir(root), sink)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(rel, MetricsSessionPath(root, "s-1")); err != nil {
+				t.Fatal(err)
+			}
+			if err := AppendEvent(root, MetricsEvent{Event: MetricsTurnEnd, Session: "s-1"}); err == nil {
+				t.Error("append through an in-checkout leaf symlink succeeded; want refusal")
+			}
+			if !tc.dangling {
+				if data, err := os.ReadFile(sink); err != nil || string(data) != "keep me\n" {
+					t.Errorf("sink = %q, %v; want it untouched", data, err)
+				}
+			} else if _, err := os.Lstat(sink); !os.IsNotExist(err) {
+				t.Errorf("lstat of the dangling target: %v; want it never created", err)
+			}
+			events, err := ReadEvents(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(events) != 0 {
+				t.Errorf("events = %+v, want none: the linked leaf is invisible to both sides", events)
+			}
+		})
+	}
+}
+
+// spec: harness / Local engagement cost-accounting events
 func TestMetricsDirectorySymlinkedOutOfTheCheckoutIsRefused(t *testing.T) {
 	ghost := `{"ts":"2026-01-01T00:00:00Z","event":"session-start","session":"s-ghost"}` + "\n"
 	cases := []struct {

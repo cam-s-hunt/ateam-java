@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -213,7 +214,9 @@ func appendEventUnderLock(root string, ev MetricsEvent) error {
 	// O_NOFOLLOW and links that resolve out of the checkout are refused, so a metrics/ directory — or a
 	// log leaf — replaced by a symlink cannot redirect the write elsewhere. The descriptor the regular
 	// check below validates is the descriptor written to, closing the check-then-reopen gap the old
-	// path Lstat left. The rooted open is also the only open: no separate path check runs first.
+	// path Lstat left. Writer and reader share one validity rule: a log is a regular file directly in
+	// metrics/, and a symlink leaf is not a log to either side — the reader skips it, so the append
+	// below must refuse it first or an in-checkout link would take events to where stats never looks.
 	rootDir, err := os.OpenRoot(root)
 	if err != nil {
 		return err
@@ -226,7 +229,18 @@ func appendEventUnderLock(root string, ev MetricsEvent) error {
 	// it (or any other non-regular entry) instead of writing through. The name is one safe component, so
 	// the joined path cannot leave metrics/.
 	name := metricsLogName(ev.Session)
-	f, err := rootDir.OpenFile(filepath.Join("metrics", name), os.O_CREATE|os.O_RDWR|syscall.O_NONBLOCK, 0o644)
+	logPath := filepath.Join("metrics", name)
+	// The rooted open follows in-checkout symlinks, so a linked leaf has to be refused here, before the
+	// append: linking it to a real file would hide the event from the rollup, and dangling it would
+	// create the target through the link. A leaf swapped in after this check is judged as opened.
+	if info, err := rootDir.Lstat(logPath); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("metrics log %s is a symlink; logs must be regular files directly in metrics/", name)
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	f, err := rootDir.OpenFile(logPath, os.O_CREATE|os.O_RDWR|syscall.O_NONBLOCK, 0o644)
 	if err != nil {
 		return err
 	}
@@ -260,9 +274,10 @@ func appendEventUnderLock(root string, ev MetricsEvent) error {
 // listed literally, not globbed: a checkout path can carry glob metacharacters (client[west] and the like)
 // that Glob would misread as a pattern and match nothing, while the rooted open refuses a metrics/ directory
 // swapped for a symlink out of the checkout instead of reading the target. Only regular entries directly in
-// metrics/ are logs — never directories, symlinks or other files — and each log's opened descriptor is
-// validated after a nonblocking open, so a planted FIFO cannot stall the read and a path swapped in after
-// enumeration is judged as opened, not as listed.
+// metrics/ are logs — never directories, symlinks or other files — and the metrics/ directory and each
+// log's descriptor are validated after a nonblocking open, so a planted FIFO cannot stall the read (a
+// FIFO opens immediately without a writer, and the descriptor check refuses it) and a path swapped in
+// after enumeration is judged as opened, not as listed.
 func ReadEvents(root string) ([]MetricsEvent, error) {
 	rootDir, err := os.OpenRoot(root)
 	if err != nil {
@@ -272,7 +287,10 @@ func ReadEvents(root string) ([]MetricsEvent, error) {
 		return nil, err
 	}
 	defer rootDir.Close()
-	metrics, err := rootDir.Open("metrics")
+	// O_NONBLOCK on the directory itself for the same reason as the log opens below: opening a FIFO
+	// for reading without it blocks until some writer shows up, stalling stats before the descriptor
+	// check can diagnose it.
+	metrics, err := rootDir.OpenFile("metrics", os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, nil

@@ -180,6 +180,41 @@ func TestHookFailingAppendKeepsOutputAndExit(t *testing.T) {
 }
 
 // spec: harness / Local engagement cost-accounting events
+func TestHookInCheckoutLeafSymlinkInvisibleToStats(t *testing.T) {
+	dir := t.TempDir()
+	// The same fixture as the state-side refusal test: an in-checkout leaf symlink at the session's log
+	// path. The hook's append is refused — the error is dropped, the hook still succeeds — and the link
+	// never carries events to where stats looks.
+	sink := filepath.Join(dir, "sink.jsonl")
+	if err := os.WriteFile(sink, []byte("keep me\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(state.MetricsDir(dir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rel, err := filepath.Rel(state.MetricsDir(dir), sink)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(rel, state.MetricsSessionPath(dir, "s-1")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Handle(dir, "session-start", strings.NewReader(`{"session_id":"s-1"}`)); err != nil {
+		t.Fatalf("session-start with a symlinked leaf = %v, want the hook to succeed anyway", err)
+	}
+	if data, err := os.ReadFile(sink); err != nil || string(data) != "keep me\n" {
+		t.Errorf("sink = %q, %v; want it untouched", data, err)
+	}
+	events, err := state.ReadEvents(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 0 {
+		t.Errorf("events = %+v, want none: the refused append never reached stats through the link", events)
+	}
+}
+
+// spec: harness / Local engagement cost-accounting events
 func TestProbeAppendsNothing(t *testing.T) {
 	dir := t.TempDir()
 	if _, err := Probe(dir, "session-start"); err != nil {
