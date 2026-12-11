@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -28,6 +29,9 @@ type fakeFiles struct {
 	unchanged []state.ForgeFile
 	branch    string
 	base      string
+	// onLogin runs inside Login, midway through an approval: the moment a slow forge gives a test to flip
+	// local state the handler already read.
+	onLogin func()
 }
 
 func (f *fakeFiles) Head(_ context.Context, branch string) (string, error) {
@@ -78,6 +82,9 @@ func (f *fakeFiles) Write(_ context.Context, branch, base, _ string, files, unch
 
 func (f *fakeFiles) Login(context.Context) (string, error) {
 	f.calls++
+	if f.onLogin != nil {
+		f.onLogin()
+	}
 	return "Ann Owner", nil
 }
 
@@ -399,6 +406,122 @@ func TestApproveAppendsMetricsEvent(t *testing.T) {
 	}
 	if approval.Change != "alpha" || approval.Approver != "Ann Owner" || approval.Branch != "claude/alpha" || approval.SHA != "headsha" {
 		t.Errorf("approval event = %+v, want change alpha, approver Ann Owner, branch claude/alpha at head headsha", *approval)
+	}
+}
+
+// seedApproveState writes the cached state and writer lease an approval's attribution reads, with the git branch
+// and lease LastSeen the caller names. A zero lastSeen at leaseAge zero means "as of now", inside the TTL.
+func seedApproveState(t *testing.T, root, branch string, lease *state.WriterLease) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(root, ".ateam"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(state.State{Git: state.GitStatus{Branch: branch}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".ateam", "state.json"), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if lease != nil {
+		data, err := json.Marshal(*lease)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(state.WriterLeasePath(root), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// spec: harness / Local engagement cost-accounting events
+func TestApproveCreditsOnlyTheMatchingCurrentLease(t *testing.T) {
+	cases := []struct {
+		name      string
+		stateBr   string
+		lease     *state.WriterLease
+		wantSess  string
+		wantAgent string
+		wantIssue int
+	}{
+		{
+			name: "matching branch and live lease", stateBr: "claude/alpha",
+			lease:    &state.WriterLease{Agent: "claude", SessionID: "s-1", LastSeen: time.Now().UTC()},
+			wantSess: "s-1", wantAgent: "claude", wantIssue: 42,
+		},
+		{
+			name: "unrelated branch", stateBr: "claude/other",
+			lease:    &state.WriterLease{Agent: "claude", SessionID: "s-1", LastSeen: time.Now().UTC()},
+			wantSess: "", wantAgent: "",
+		},
+		{
+			name: "stale writer", stateBr: "claude/alpha",
+			lease:    &state.WriterLease{Agent: "claude", SessionID: "s-1", LastSeen: time.Now().Add(-11 * time.Minute).UTC()},
+			wantSess: "", wantAgent: "",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			files := &fakeFiles{tree: approveTree(approveTasks)}
+			srv, h := approveServer(t, files)
+			seedApproveState(t, srv.currentRepo(), tc.stateBr, tc.lease)
+			// The task lease rides along in every case: with no matching branch and lease, the approval
+			// lands unkeyed and unnamed — issue and all.
+			lease := `{"id":"lease-1","issue":42,"holder":"claude","expires_at":"2999-01-01T00:00:00Z","source":"test"}`
+			if err := os.WriteFile(filepath.Join(srv.currentRepo(), ".ateam", "task-lease.json"), []byte(lease), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if rec := postApprove(srv, h, approveBody, nil); rec.Code != http.StatusOK {
+				t.Fatalf("approve = %d: %s", rec.Code, rec.Body.String())
+			}
+			events, err := state.ReadEvents(srv.currentRepo())
+			if err != nil {
+				t.Fatal(err)
+			}
+			var approval *state.MetricsEvent
+			for i := range events {
+				if events[i].Event == state.MetricsApproval {
+					approval = &events[i]
+				}
+			}
+			if approval == nil {
+				t.Fatalf("no approval event appended: %+v", events)
+			}
+			if approval.Session != tc.wantSess || approval.Agent != tc.wantAgent || approval.Issue != tc.wantIssue {
+				t.Errorf("approval event = %+v, want session %q agent %q issue %d", *approval, tc.wantSess, tc.wantAgent, tc.wantIssue)
+			}
+			if approval.Change != "alpha" || approval.Approver != "Ann Owner" {
+				t.Errorf("approval event = %+v, want change alpha by Ann Owner regardless of attribution", *approval)
+			}
+		})
+	}
+}
+
+// spec: harness / Local engagement cost-accounting events
+func TestApproveMetricsOffSwitchFlipDuringApprovalWins(t *testing.T) {
+	files := &fakeFiles{tree: approveTree(approveTasks)}
+	srv, h := approveServer(t, files)
+	if err := os.MkdirAll(filepath.Join(srv.currentRepo(), ".ateam"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// The off switch flips while the forge answers Login, after the handler read its state snapshot. The
+	// append's own under-lock re-check, not the snapshot, decides: no event lands even though the approval
+	// itself succeeded.
+	files.onLogin = func() {
+		data := `{"metrics_off":true}`
+		if err := os.WriteFile(filepath.Join(srv.currentRepo(), ".ateam", "state.json"), []byte(data), 0o644); err != nil {
+			t.Error(err)
+		}
+	}
+	if rec := postApprove(srv, h, approveBody, nil); rec.Code != http.StatusOK {
+		t.Fatalf("approve = %d: %s", rec.Code, rec.Body.String())
+	}
+	events, err := state.ReadEvents(srv.currentRepo())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 0 {
+		t.Errorf("events = %+v, want none: the flip to off during the approval wins", events)
 	}
 }
 

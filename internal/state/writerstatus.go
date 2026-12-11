@@ -67,6 +67,18 @@ func classifyWriterLease(lease *WriterLease) (state, reason string) {
 	return WriterStateLive, ""
 }
 
+// WriterLeaseCurrent reports whether a writer lease can still count as held: it names an agent and a session
+// to credit, and it is not stale — live, or unjudgeable but within the TTL, which counts as occupied (#284).
+// The board asks this before crediting an approval event to the leasing session, so a session on branch A is
+// never credited for an approval of branch B off a dead or expired lease.
+func WriterLeaseCurrent(lease *WriterLease) bool {
+	if lease == nil || strings.TrimSpace(lease.Agent) == "" || strings.TrimSpace(lease.SessionID) == "" {
+		return false
+	}
+	state, _ := classifyWriterLease(lease)
+	return state != WriterStateStale
+}
+
 // leaseElsewhere names why the lease's PID means nothing here, or returns "" when the lease was written in this
 // host and PID namespace.
 func leaseElsewhere(lease *WriterLease) string {

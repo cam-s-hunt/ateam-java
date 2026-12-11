@@ -994,18 +994,23 @@ func (s *Server) handleOpenSpecApprove(w http.ResponseWriter, r *http.Request) {
 }
 
 // recordApprovalMetrics appends one cost-accounting event for a successful board approval, naming the change and
-// approver. It makes no forge call, and a failing append is logged, not returned — the response never changes.
+// approver. The leasing session is credited only when the checkout whose state was read is on the approved
+// branch and its writer lease is still current; otherwise the event lands in the sessionless unkeyed bucket,
+// so a session on branch A is never credited for an approval of branch B. The stale-snapshot off check here
+// only spares the lock round-trip: AppendEvent re-checks the switch under the append lock, so a disable
+// during the forge round-trip still wins. It makes no forge call, and a failing append is logged, not returned
+// — the response never changes.
 func recordApprovalMetrics(root string, st *state.State, req approveRequest, head, login string, now time.Time) {
 	if st.MetricsOff {
 		return
 	}
 	ev := state.MetricsEvent{Ts: now, Event: state.MetricsApproval, Branch: req.Branch, SHA: head,
 		Mode: string(st.Mode), Change: req.Change, Approver: login}
-	if st.Writer != nil {
+	if st.Git.Branch == req.Branch && state.WriterLeaseCurrent(st.Writer) {
 		ev.Session, ev.Agent = st.Writer.SessionID, st.Writer.Agent
-	}
-	if st.TaskLease != nil && st.TaskLease.Issue > 0 {
-		ev.Issue = st.TaskLease.Issue
+		if st.TaskLease != nil && st.TaskLease.Issue > 0 {
+			ev.Issue = st.TaskLease.Issue
+		}
 	}
 	if err := state.AppendEvent(root, ev); err != nil {
 		log.Printf("metrics append: %v", err)
