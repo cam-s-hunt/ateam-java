@@ -631,6 +631,11 @@ The README and adoption documentation SHALL identify ATeam as an opinionated har
 - **WHEN** `ateam init` writes `AGENTS.md`, `.agents/rules-index.md` and `.agents/protocol.md`
 - **THEN** no Definition of Done step, rule row or command names `ateam bench`, and `ateam init` adds no `benchmarks/runs/` line to `.gitignore`
 
+#### Scenario: Describing the cost-accounting record
+
+- **WHEN** a reader evaluates the engagement cost-accounting record
+- **THEN** the adoption documentation states that it records local timing and identity events only, carries no prompt text, tokens or cost, is committed only in the project's own repository, and is not evidence about harness effects
+
 ### Requirement: Deterministic test-to-spec attribution
 
 ATeam SHALL enforce attached machine-readable requirement citations for supported Go, Vitest, Rust, and Java tests through an offline deterministic gate in `task verify`. Missing, malformed, unsafe, or unresolved citations and parse failures SHALL fail verification. Attribution SHALL NOT be presented as semantic coverage proof. Detailed discovery, syntax, and resolution rules are specified by the test-attribution capability.
@@ -2482,4 +2487,48 @@ For `--agent claude`, `ateam hook --event pre-compact` SHALL still save its chec
 
 - **WHEN** `ateam hook --event pre-compact --agent claude` runs with a handoff to save
 - **THEN** `.ateam/state.json` holds the checkpoint and stdout matches the no-context output, with no `hookSpecificOutput` and no checkpoint text
+
+### Requirement: Local engagement cost-accounting events
+
+ATeam SHALL record turn-boundary, approval-outcome and handoff events as per-session timestamped JSONL files appended under the repository's version-controlled `metrics/` directory, keyed by the session, agent, branch and head commit identities ATeam already holds. Events SHALL NOT contain prompt text, token counts or currency amounts, and no event data SHALL leave the project's own git remote.
+
+#### Scenario: Turn boundaries recorded by default
+
+- **WHEN** a session-start or turn-end hook event runs in a repository with recording enabled
+- **THEN** one event with timestamp, session, agent, branch, head SHA and mode appends to the metrics log
+- **AND** a failing append leaves the hook's output and exit status unchanged
+
+#### Scenario: Approval and handoff events
+
+- **WHEN** a board approval succeeds or a handoff checkpoint writes
+- **THEN** one event appends naming the change and approver, or the session, branch and checkpoint SHA
+
+#### Scenario: Recording disabled
+
+- **WHEN** the documented off switch is set in state
+- **THEN** no events append, and existing behavior is unchanged
+
+#### Scenario: No content, cost or egress
+
+- **WHEN** any event is written
+- **THEN** no prompt text, token count or currency amount appears in the log, the files live only under the version-controlled `metrics/` directory, and nothing is sent to any service outside the project's own git remote
+
+### Requirement: Stats rollup command
+
+`ateam stats` SHALL read the metrics files under the repository's `metrics/` directory and print one JSON object rolling events up per session — turn counts, durations, approvals and handoffs — and SHALL NOT write any file. A repository with no metrics files or no events SHALL print an empty rollup and exit 0. `ateam stats --help` SHALL print usage and exit 0 with no other effect, and top-level usage SHALL name the command.
+
+#### Scenario: Rollup with events
+
+- **WHEN** `ateam stats` runs after recorded turns, approvals and handoffs
+- **THEN** it prints per-session rollups with turn counts, durations, approval counts and handoff counts, and writes no files
+
+#### Scenario: Rollup without metrics
+
+- **WHEN** `ateam stats` runs in a repository with no metrics files, or with empty ones
+- **THEN** it prints an empty rollup with non-null empty shapes and exits 0
+
+#### Scenario: Help on the command
+
+- **WHEN** `ateam stats --help` runs
+- **THEN** it prints usage naming the command's flags and exits 0, contacts no forge, and writes no files
 

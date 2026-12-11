@@ -14,7 +14,7 @@
 
 ## 3. Close
 
-- [ ] 3.1 After the approving review record: apply the spec delta to `openspec/specs/harness/spec.md`, then archive this change to `openspec/changes/archive/<date>-engagement-cost-accounting/` in one document-only commit (premise `Taskfile.yml:44-52`; `AGENTS.md:92,103`). Accept: `task spec:check` passes before and after; the archive commit is document-only.
+- [x] 3.1 After the approving review record: apply the spec delta to `openspec/specs/harness/spec.md`, then archive this change to `openspec/changes/archive/2026-12-11-engagement-cost-accounting/` in one document-only commit (premise `Taskfile.yml:44-52`; `AGENTS.md:92,103`). Accept: `task spec:check` passes before and after; the archive commit is document-only. Done 2026-12-11: delta applied to canonical (MODIFIED block byte-identical to the delta; ADDED requirements appended at the spec tail); `task spec:check` green before and after (sole pre-existing SvelteKit 93-word warning).
 
 ## 4. Amendment v0.2
 
