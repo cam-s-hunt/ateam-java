@@ -410,7 +410,10 @@ func TestApproveAppendsMetricsEvent(t *testing.T) {
 }
 
 // seedApproveState writes the cached state and writer lease an approval's attribution reads, with the git branch
-// and lease LastSeen the caller names. A zero lastSeen at leaseAge zero means "as of now", inside the TTL.
+// and lease LastSeen the caller names. A zero lastSeen at leaseAge zero means "as of now", inside the TTL. It
+// also plants the minimal .git layout the completion-time branch revalidation reads: HEAD pointing at the
+// named branch, plus the loose ref file carrying its SHA. ReadFastGitHead needs no git subprocess and no
+// forge — just these files.
 func seedApproveState(t *testing.T, root, branch string, lease *state.WriterLease) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Join(root, ".ateam"), 0o755); err != nil {
@@ -421,6 +424,17 @@ func seedApproveState(t *testing.T, root, branch string, lease *state.WriterLeas
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(root, ".ateam", "state.json"), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dotGit := filepath.Join(root, ".git")
+	refDir := filepath.Join(dotGit, "refs", "heads", filepath.Dir(branch))
+	if err := os.MkdirAll(refDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dotGit, "HEAD"), []byte("ref: refs/heads/"+branch+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(refDir, filepath.Base(branch)), []byte("0123456789abcdef0123456789abcdef01234567"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if lease != nil {
@@ -492,6 +506,92 @@ func TestApproveCreditsOnlyTheMatchingCurrentLease(t *testing.T) {
 			}
 			if approval.Change != "alpha" || approval.Approver != "Ann Owner" {
 				t.Errorf("approval event = %+v, want change alpha by Ann Owner regardless of attribution", *approval)
+			}
+		})
+	}
+}
+
+// spec: harness / Local engagement cost-accounting events
+func TestApproveRevalidatesBranchAndLeaseAtCompletion(t *testing.T) {
+	// The forge round-trip can take a minute: the branch or writer lease that the request-time snapshot
+	// saw may have changed while the forge answered. Completion decides from the live checkout, not the
+	// snapshot: a branch that moved or a lease gone stale, replaced or expired mid-approval lands the
+	// event unkeyed and unnamed, however it would have been credited at request time.
+	cases := []struct {
+		name      string
+		flip      func(t *testing.T, root string)
+		wantSess  string
+		wantAgent string
+		wantIssue int
+	}{
+		{
+			name: "branch switched mid-approval",
+			flip: func(t *testing.T, root string) {
+				seedApproveState(t, root, "claude/other", &state.WriterLease{Agent: "claude", SessionID: "s-2", LastSeen: time.Now().UTC()})
+			},
+			wantSess: "", wantAgent: "", wantIssue: 0,
+		},
+		{
+			name: "writer replaced mid-approval",
+			flip: func(t *testing.T, root string) {
+				lease := state.WriterLease{Agent: "codex", SessionID: "s-2", LastSeen: time.Now().UTC()}
+				data, err := json.Marshal(lease)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(state.WriterLeasePath(root), data, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			},
+			wantSess: "s-2", wantAgent: "codex", wantIssue: 42,
+		},
+		{
+			name: "writer lease expired mid-approval",
+			flip: func(t *testing.T, root string) {
+				lease := state.WriterLease{Agent: "claude", SessionID: "s-1", LastSeen: time.Now().Add(-11 * time.Minute).UTC()}
+				data, err := json.Marshal(lease)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(state.WriterLeasePath(root), data, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			},
+			wantSess: "", wantAgent: "", wantIssue: 0,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			files := &fakeFiles{tree: approveTree(approveTasks)}
+			srv, h := approveServer(t, files)
+			root := srv.currentRepo()
+			seedApproveState(t, root, "claude/alpha", &state.WriterLease{Agent: "claude", SessionID: "s-1", LastSeen: time.Now().UTC()})
+			lease := `{"id":"lease-1","issue":42,"holder":"claude","expires_at":"2999-01-01T00:00:00Z","source":"test"}`
+			if err := os.WriteFile(filepath.Join(root, ".ateam", "task-lease.json"), []byte(lease), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			files.onLogin = func() { tc.flip(t, root) }
+			if rec := postApprove(srv, h, approveBody, nil); rec.Code != http.StatusOK {
+				t.Fatalf("approve = %d: %s", rec.Code, rec.Body.String())
+			}
+			events, err := state.ReadEvents(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var approval *state.MetricsEvent
+			for i := range events {
+				if events[i].Event == state.MetricsApproval {
+					approval = &events[i]
+				}
+			}
+			if approval == nil {
+				t.Fatalf("no approval event appended: %+v", events)
+			}
+			if approval.Session != tc.wantSess || approval.Agent != tc.wantAgent || approval.Issue != tc.wantIssue {
+				t.Errorf("approval event = %+v, want session %q agent %q issue %d", *approval, tc.wantSess, tc.wantAgent, tc.wantIssue)
+			}
+			if approval.Change != "alpha" || approval.Approver != "Ann Owner" || approval.Branch != "claude/alpha" {
+				t.Errorf("approval event = %+v, want the approved change by Ann Owner on claude/alpha regardless of attribution", *approval)
 			}
 		})
 	}
