@@ -27,7 +27,25 @@ consultant and orchestrator workflows can search it.
    `GOBIN=<dir> go install ./cmd/ateam`).
 3. Confirm the new binary is live: `ateam doctor --check` (stale-binary
    warning gone; zero violations) and `ateam stats` (new subcommand; prints
-   an empty rollup where no logs exist yet).
+   an empty rollup where no logs exist yet). Then verify the invocation
+   channel the live session actually uses — see next section.
+
+## Verify the invocation channel, not just PATH
+
+Updating the `ateam` on PATH is not always updating the binary a live
+session invokes. Observed 2026-12-14 on the consultant's host machine:
+global Claude settings carried `ATEAM_BIN` pointing at a host wrapper that
+execs a vendored release under `~/.local/share/ateam-host/<version>/ateam`
+— neither the PATH binary nor the checkout. That vendored build predated
+capture, so after the PATH swap doctor was clean and `stats` worked, yet
+the live channel had no capture code to run.
+
+`ateam doctor --check` shows the tell in its running-session entries:
+`build_commit: "unknown"` with `repo: "other"` means the active channel is
+a vendored or host build, not the checkout. Before expecting
+`metrics/*.jsonl` on a machine, resolve what the hooks actually exec —
+`ATEAM_BIN`, any wrapper's target, the hook configs — and bring that
+channel current too, or wait for a host release carrying capture.
 
 ## Per working repo
 
